@@ -307,3 +307,19 @@ LINEボットは、その間のお客さんからの質問に自動で答えま�
 6. **GitHubのリポジトリ**：Settings → 一番下の Danger Zone → Delete this repository
    - リポジトリにはプログラムだけが入っていて、お客さんの情報や鍵は入っていません
    - 管理ページのボタンからリポジトリまで消す仕組みは、「リポジトリを消せる鍵」を置いておく必要があり危険なので、作っていません。どうしてもボタン1つにしたいときは、その時だけ使う鍵を作り、終わったらすぐ無効にする形で作ります
+
+---
+
+## 新しい公式LINEを作り直すとき（全部の手順）
+
+やり直すのはLINEの部分だけです。Apps Script・スプレッドシート・フォーム・管理ページ・Discord・ClaudeのAPIキー・AIスタッフはそのまま使えます。
+
+1. **新しい公式LINEを作る**：ログインのメールアドレスとパスワードを2か所にメモ、2段階認証をオン、自分の別アカウントも管理者に追加（設定 → 権限管理）。新しい@IDをメモ
+2. **古いLINEから引っ越しのお知らせ**：`NEW_LINE_ID` を入れて `moveAnnouncePreview` → `moveAnnounceSend`。進行中の注文は古いLINEのうちに終わらせる（新しいLINEではお客さんのIDが変わる）
+3. **Messaging APIを使えるようにする**：Official Account Manager → 設定 → Messaging API → 利用する → LINE Developers のチャネル →「Messaging API設定」でチャネルアクセストークン（長期）を発行
+4. **スクリプト プロパティを書き換え**：`LINE_TOKEN`（新しいトークン）、`LINE_BASIC_ID`（新しい@ID）、`WEBHOOK_KEY`（新しい合言葉）、`TEST_MODE` = `on` → `checkSecrets`
+5. **つなぐ**：LINE Developers の Webhook URL に `…/exec?key=新しい合言葉`、Webhookの利用をオン。Official Account Manager の応答設定は、チャット オン・あいさつ オン・Webhook オン・応答方法「手動チャット」。古いLINEからの通知は合言葉が合わないので無視される
+6. **テスト**：`ID確認` → `TEST_USER_ID` を書き換え。`料金` `流れ` `質問` `実績` `進捗`、パスワードの止め方、注文〜完了の通し
+7. **あいさつメッセージとリッチメニュー**（注文する＝フォームのリンク、料金、流れ、質問、実績、【このままメッセージどうぞ】）
+8. **本番**：`TEST_MODE` を削除、テストの注文を削除
+9. **古いIDの書き換え**：Xのプロフィール・固定ポスト、Canvaの画像。フォームのLINEボタンとシェア用リンクは `LINE_BASIC_ID` を変えれば自動で新しくなる
