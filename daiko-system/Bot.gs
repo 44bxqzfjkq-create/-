@@ -866,3 +866,113 @@ function resetTestData() {
   cache.remove("hist_TEST_USER");
   cache.remove("ai_u_TEST_USER");
 }
+
+// ===================================================================
+// 公式LINEの引っ越し：今のアカウントから、新しいアカウントのお知らせを送る
+// ===================================================================
+// 使い方（Apps Script で関数を選んで ▷実行）
+//   1. スクリプト プロパティに NEW_LINE_ID（新しい公式LINEの @から始まるID）を入れる
+//   2. moveAnnouncePreview … 送る文章・人数・今月あと何通送れるかを、実行ログに出す（送らない）
+//   3. moveAnnounceSend    … 本当に送る（1回だけ。二重に送らない）
+//   送る相手：ふつうは「チャットしたことがある人」。友だち全員に送るときは MOVE_TARGET に all を入れる
+var MOVE = { CHUNK: 500 };
+
+function moveMessage(newId) {
+  var id = String(newId || "").trim();
+  if (id && id.charAt(0) !== "@") id = "@" + id;
+  return "📢 大切なお知らせ\n公式LINEを\n新しくしました🙏\n\nこれからのご注文や\nご相談は、新しい\nアカウントで\n受け付けます\n\n👇 友だち追加はこちら\nhttps://line.me/R/ti/p/" +
+    encodeURIComponent(id) + "\n\n⚠️ このアカウントは\nまもなく使えなく\nなります\nお手数ですが\n友だち追加を\nお願いします😊";
+}
+
+/** これまでにチャットしたことがある人（LINE記録と注文から。「無視」の人とテストは除く）*/
+function knownLineUsers() {
+  var ids = {}, ignored = {};
+  var ls = lineSheet(), last = ls.getLastRow();
+  if (last >= 2) {
+    ls.getRange(2, 1, last - 1, 6).getValues().forEach(function (r) {
+      var u = String(r[5] || "");
+      if (!u) return;
+      if (String(r[3]) === "無視") ignored[u] = true; else ids[u] = true;
+    });
+  }
+  var sheet = ordersSheet(), ol = sheet ? sheet.getLastRow() : 0;
+  if (ol >= 2) {
+    sheet.getRange(2, LINE_COL, ol - 1, 1).getValues().forEach(function (r) { var u = String(r[0] || ""); if (u) ids[u] = true; });
+  }
+  return Object.keys(ids).filter(function (u) { return !ignored[u] && u !== "TEST_USER" && /^U[0-9a-f]{32}$/i.test(u); });
+}
+
+function lineApi(path, method, body) {
+  var res = UrlFetchApp.fetch("https://api.line.me" + path, {
+    method: method || "get", contentType: "application/json",
+    headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
+    payload: body ? JSON.stringify(body) : undefined, muteHttpExceptions: true
+  });
+  var text = res.getContentText();
+  var data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) {}
+  return { code: res.getResponseCode(), data: data, text: text };
+}
+
+/** 今月あと何通送れるか（上限なしなら Infinity）*/
+function lineQuotaLeft() {
+  var q = lineApi("/v2/bot/message/quota");
+  if (q.code !== 200) return null;
+  if (q.data.type !== "limited") return Infinity;
+  var c = lineApi("/v2/bot/message/quota/consumption");
+  return Number(q.data.value || 0) - Number(c.data.totalUsage || 0);
+}
+
+function moveAnnouncePreview() {
+  var newId = prop("NEW_LINE_ID");
+  if (!newId) { Logger.log("★ スクリプト プロパティに NEW_LINE_ID（新しい公式LINEの @ID）を入れてください。"); return null; }
+  var target = prop("MOVE_TARGET") === "all" ? "all" : "chatted";
+  var users = knownLineUsers(), left = lineQuotaLeft();
+  Logger.log("送る文章：\n" + moveMessage(newId));
+  Logger.log("送る相手：" + (target === "all" ? "友だち全員（人数は送るまでわかりません）" : "チャットしたことがある人 " + users.length + "人"));
+  Logger.log("今月あと送れる数：" + (left === null ? "確認できませんでした" : left === Infinity ? "上限なし" : left + "通"));
+  if (target === "chatted" && left !== null && left !== Infinity && left < users.length) {
+    Logger.log("★ 送れる数が足りません。来月まで待つか、LINEのプランを上げてください。");
+  }
+  var sent = PropertiesService.getDocumentProperties().getProperty("MOVE_SENT_AT");
+  if (sent) Logger.log("※ " + sent + " に送信済みです。");
+  return { target: target, users: users.length, left: left, sentAt: sent || "" };
+}
+
+function moveAnnounceSend() {
+  var newId = prop("NEW_LINE_ID");
+  if (!newId) { Logger.log("★ スクリプト プロパティに NEW_LINE_ID を入れてください。"); return { ok: false, reason: "NEW_LINE_ID" }; }
+  var store = PropertiesService.getDocumentProperties();
+  var sentAt = store.getProperty("MOVE_SENT_AT");
+  if (sentAt) { Logger.log("★ " + sentAt + " に送信済みです。もう一度送るときは moveAnnounceAllowResend を実行してから。"); return { ok: false, reason: "already" }; }
+  var text = moveMessage(newId), target = prop("MOVE_TARGET") === "all" ? "all" : "chatted";
+  var result;
+  if (target === "all") {
+    var b = lineApi("/v2/bot/message/broadcast", "post", { messages: [{ type: "text", text: text }] });
+    result = b.code === 200 ? { ok: true, sent: "友だち全員" } : { ok: false, reason: "broadcast " + b.code + " " + clip(b.text, 150) };
+  } else {
+    var users = knownLineUsers(), left = lineQuotaLeft();
+    if (left !== null && left !== Infinity && left < users.length) {
+      Logger.log("★ 今月あと " + left + " 通しか送れないため、送りませんでした（必要：" + users.length + " 通）。");
+      return { ok: false, reason: "quota" };
+    }
+    var done = 0;
+    for (var i = 0; i < users.length; i += MOVE.CHUNK) {
+      var part = users.slice(i, i + MOVE.CHUNK);
+      var m = lineApi("/v2/bot/message/multicast", "post", { to: part, messages: [{ type: "text", text: text }] });
+      if (m.code !== 200) { result = { ok: false, sent: done, reason: "multicast " + m.code + " " + clip(m.text, 150) }; break; }
+      done += part.length;
+    }
+    if (!result) result = { ok: true, sent: done };
+  }
+  if (result.ok) store.setProperty("MOVE_SENT_AT", Utilities.formatDate(new Date(), CONFIG.TIMEZONE, "yyyy/MM/dd HH:mm"));
+  Logger.log(result.ok ? "送りました：" + result.sent + (typeof result.sent === "number" ? "人" : "") : "★ 送れませんでした：" + result.reason);
+  notifyAdmin(result.ok ? "📢 新しい公式LINEのお知らせを送りました（" + result.sent + (typeof result.sent === "number" ? "人" : "") + "）。" : "⚠️ 新しい公式LINEのお知らせを送れませんでした：" + result.reason);
+  return result;
+}
+
+/** もう一度送れるようにする（間違えて送り直さないための印を消す）*/
+function moveAnnounceAllowResend() {
+  PropertiesService.getDocumentProperties().deleteProperty("MOVE_SENT_AT");
+  Logger.log("もう一度送れるようにしました。");
+}

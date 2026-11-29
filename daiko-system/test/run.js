@@ -27,6 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
+  const lineQuota = { type: "none", value: 0, used: 0, fail: 0 };
 
   function colToIdx(c) { return c - 1; }
   function makeSheet(name) {
@@ -120,6 +121,9 @@ function makeEnv(props, opts) {
           return res(200, JSON.stringify({ content: [{ type: "text", text: next.text }] }));
         }
         if (url.indexOf("/profile/") >= 0) return res(200, JSON.stringify({ displayName: "花子" }));
+        if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
+        if (/\/message\/quota\/consumption$/.test(url)) return res(200, JSON.stringify({ totalUsage: lineQuota.used }));
+        if (/\/message\/(multicast|broadcast)$/.test(url) && lineQuota.fail) return res(lineQuota.fail, '{"message":"limit"}');
         if (url.indexOf("discord.test") >= 0 && url.indexOf("wait=true") >= 0) return res(200, JSON.stringify({ id: "MSG" + fetchLog.length }));
         return res(200, "{}");
       }
@@ -130,7 +134,7 @@ function makeEnv(props, opts) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
   }
   const run = (code) => vm.runInContext(code, ctx);
-  return { ctx, run, logs, fetchLog, aiQueue, cacheStore, sheets, ss, triggers, docStore, trashed };
+  return { ctx, run, logs, fetchLog, aiQueue, cacheStore, sheets, ss, triggers, docStore, trashed, lineQuota };
 }
 
 const BASE_PROPS = {
@@ -1082,6 +1086,55 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     env.run("weeklyMeeting")();
     const promo = aiCalls(env).find(c => c.body.messages[0].content.indexOf("これから2週間のツムツムの予定") >= 0);
     assert.ok(promo && promo.body.messages[0].content.indexOf("新ツム登場") >= 0 && promo.body.messages[0].content.indexOf("先すぎる予定") < 0);
+  });
+}
+
+// ---------------- 5d. 公式LINEの引っ越しのお知らせ ----------------
+{
+  const uid = (n) => "U" + String(n).padStart(32, "0");
+  const mk = (extra) => { const env = makeEnv(Object.assign({}, BASE_PROPS, { NEW_LINE_ID: "newshop" }, extra || {})); env.run("setup")(); return env; };
+  const seedUsers = (env, n) => { for (let i = 1; i <= n; i++) env.run("upsertLineRecord")(uid(i), "客" + i, {}); };
+  const multis = (env) => env.fetchLog.filter(c => /\/message\/multicast$/.test(c.url));
+
+  test("下見：送る文章・人数・今月あと送れる数を出す（送らない）", () => {
+    const env = mk(); seedUsers(env, 3);
+    env.run("upsertLineRecord")(uid(99), "荒らし", { status: "無視" });
+    env.run("upsertLineRecord")("TEST_USER", "テスト", {});
+    env.lineQuota.type = "limited"; env.lineQuota.value = 200; env.lineQuota.used = 50;
+    const p = env.run("moveAnnouncePreview")();
+    assert.strictEqual(p.users, 3, "無視の人・テストを除いていない");
+    assert.strictEqual(p.left, 150);
+    assert.ok(env.logs.join("\n").indexOf("https://line.me/R/ti/p/%40newshop") >= 0, "新しいLINEのリンクがない");
+    assert.strictEqual(multis(env).length, 0, "下見なのに送った");
+  });
+  test("送る：チャットした人に500人ずつ送り、二度目は送らない", () => {
+    const env = mk(); seedUsers(env, 620);
+    const r = env.run("moveAnnounceSend")();
+    assert.strictEqual(r.ok, true); assert.strictEqual(r.sent, 620);
+    const m = multis(env);
+    assert.strictEqual(m.length, 2); assert.strictEqual(m[0].body.to.length, 500); assert.strictEqual(m[1].body.to.length, 120);
+    assert.ok(m[0].body.messages[0].text.indexOf("%40newshop") >= 0);
+    assert.strictEqual(env.run("moveAnnounceSend")().ok, false, "二重に送った");
+    assert.strictEqual(multis(env).length, 2);
+    env.run("moveAnnounceAllowResend")();
+    assert.strictEqual(env.run("moveAnnounceSend")().ok, true, "送り直せない");
+  });
+  test("送れる数が足りないときは、1通も送らない／NEW_LINE_ID がなければ送らない", () => {
+    const env = mk(); seedUsers(env, 10);
+    env.lineQuota.type = "limited"; env.lineQuota.value = 200; env.lineQuota.used = 195;
+    assert.strictEqual(env.run("moveAnnounceSend")().reason, "quota");
+    assert.strictEqual(multis(env).length, 0);
+    const e2 = makeEnv(BASE_PROPS); e2.run("setup")();
+    assert.strictEqual(e2.run("moveAnnounceSend")().ok, false);
+  });
+  test("友だち全員に送る（MOVE_TARGET=all）／失敗したら知らせて、送信済みにしない", () => {
+    const env = mk({ MOVE_TARGET: "all" });
+    assert.strictEqual(env.run("moveAnnounceSend")().ok, true);
+    assert.strictEqual(env.fetchLog.filter(c => /\/message\/broadcast$/.test(c.url)).length, 1);
+    const e2 = mk({ MOVE_TARGET: "all" }); e2.lineQuota.fail = 429;
+    assert.strictEqual(e2.run("moveAnnounceSend")().ok, false);
+    assert.ok(!("MOVE_SENT_AT" in e2.docStore), "失敗したのに送信済みにした");
+    assert.ok(discordCalls(e2).some(c => c.body && c.body.content && c.body.content.indexOf("送れませんでした") >= 0));
   });
 }
 
