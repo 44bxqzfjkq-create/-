@@ -1099,6 +1099,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   test("下見：送る文章・人数・今月あと送れる数を出す（送らない）", () => {
     const env = mk(); seedUsers(env, 3);
     env.run("upsertLineRecord")(uid(99), "荒らし", { status: "無視" });
+    env.sheets["受付"].appendRow([new Date(), "T-x", "荒らし", "BAN保証", 1, 300, "", "", "", "完了", "", "", "", uid(99)]); // 「無視」の人が注文もしていた
     env.run("upsertLineRecord")("TEST_USER", "テスト", {});
     env.lineQuota.type = "limited"; env.lineQuota.value = 200; env.lineQuota.used = 50;
     const p = env.run("moveAnnouncePreview")();
