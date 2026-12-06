@@ -768,11 +768,15 @@ function adminSendLineInquiry(key, uid, text) {
 function doPost(e) {
   var out = ContentService.createTextOutput("OK");
   try {
-    var key = prop("WEBHOOK_KEY");
+    var key = prop("WEBHOOK_KEY"), oldKey = prop("OLD_WEBHOOK_KEY");
+    var given = e && e.parameter ? e.parameter.key : "";
+    if (key && given === key) {
+      (JSON.parse(e.postData.contents).events || []).forEach(handleEvent);
+    } else if (oldKey && given === oldKey && oldKey !== key) {
+      // 引っ越し前の古い公式LINEに届いたメッセージ：新しい公式LINEを案内するだけ
+      (JSON.parse(e.postData.contents).events || []).forEach(handleOldAccountEvent);
+    }
     // 合言葉（URLの ?key=...）が合わないものは、何もせず終わる
-    if (!key || !e || !e.parameter || e.parameter.key !== key) return out;
-    var body = JSON.parse(e.postData.contents);
-    (body.events || []).forEach(handleEvent);
   } catch (err) {
     Logger.log("doPost エラー: " + (err && err.message ? err.message : err));
   }
@@ -969,6 +973,28 @@ function moveAnnounceSend() {
   Logger.log(result.ok ? "送りました：" + result.sent + (typeof result.sent === "number" ? "人" : "") : "★ 送れませんでした：" + result.reason);
   notifyAdmin(result.ok ? "📢 新しい公式LINEのお知らせを送りました（" + result.sent + (typeof result.sent === "number" ? "人" : "") + "）。" : "⚠️ 新しい公式LINEのお知らせを送れませんでした：" + result.reason);
   return result;
+}
+
+/**
+ * 古い公式LINEにメッセージを送ってきた人に、新しい公式LINEを自動で案内する
+ * （スクリプト プロパティ：OLD_WEBHOOK_KEY＝古い合言葉、OLD_LINE_TOKEN＝古いトークン、NEW_LINE_ID＝新しい@ID）
+ * ・返事（reply）なので、LINEの月の送信数には数えられない
+ * ・同じ人には1日1回まで。注文やAIの処理は一切しない
+ */
+function handleOldAccountEvent(ev) {
+  try {
+    var token = prop("OLD_LINE_TOKEN"), newId = prop("NEW_LINE_ID");
+    if (!token || !newId || !ev || !ev.replyToken || ev.type !== "message" || !ev.source || ev.source.type !== "user") return;
+    var cache = CacheService.getScriptCache(), k = "oldfwd_" + ev.source.userId;
+    if (cache.get(k)) return;
+    cache.put(k, "1", 21600);
+    UrlFetchApp.fetch("https://api.line.me/v2/bot/message/reply", {
+      method: "post", contentType: "application/json",
+      headers: { Authorization: "Bearer " + token },
+      payload: JSON.stringify({ replyToken: ev.replyToken, messages: [{ type: "text", text: moveMessage(newId) }] }),
+      muteHttpExceptions: true
+    });
+  } catch (e) { Logger.log("古いLINEへの案内に失敗: " + e); }
 }
 
 /** もう一度送れるようにする（間違えて送り直さないための印を消す）*/

@@ -1108,6 +1108,29 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(env.logs.join("\n").indexOf("https://line.me/R/ti/p/%40newshop") >= 0, "新しいLINEのリンクがない");
     assert.strictEqual(multis(env).length, 0, "下見なのに送った");
   });
+  test("古い公式LINEに届いたメッセージには、古いトークンで新しいLINEを案内するだけ（1日1回・注文やAIは動かさない）", () => {
+    const env = mk({ WEBHOOK_KEY: "newkey", OLD_WEBHOOK_KEY: "oldkey", OLD_LINE_TOKEN: "OLDTOKEN" });
+    const post = (key, id, uid, text) => env.run("doPost")({ parameter: { key }, postData: { contents: JSON.stringify({ events: [
+      { type: "message", replyToken: "rt-" + id, webhookEventId: id, source: { type: "user", userId: uid }, message: { type: "text", id, text } }] }) } });
+    post("oldkey", "o1", uid(1), "料金");
+    post("oldkey", "o2", uid(1), "まだですか");
+    post("oldkey", "o3", uid(2), "こんにちは");
+    const replies = lineCalls(env, "reply");
+    assert.strictEqual(replies.length, 2, "同じ人に2回案内した／案内していない");
+    assert.strictEqual(replies[0].headers.Authorization, "Bearer OLDTOKEN", "古いトークンで返していない");
+    assert.ok(replies[0].body.messages[0].text.indexOf("%40newshop") >= 0);
+    assert.strictEqual(aiCalls(env).length, 0, "古いLINEでAIを動かした");
+    post("wrong", "o4", uid(3), "x");
+    assert.strictEqual(lineCalls(env, "reply").length, 2, "合言葉が違うのに返した");
+    post("newkey", "n1", uid(4), "料金");
+    assert.strictEqual(lineCalls(env, "reply").pop().headers.Authorization, "Bearer TOKEN", "新しいLINEは新しいトークンで動く");
+  });
+  test("古い合言葉を設定していなければ、古いLINEからの通知は今まで通り無視する", () => {
+    const env = mk({ WEBHOOK_KEY: "newkey", OLD_LINE_TOKEN: "OLDTOKEN" });
+    env.run("doPost")({ parameter: { key: "oldkey" }, postData: { contents: JSON.stringify({ events: [
+      { type: "message", replyToken: "r", webhookEventId: "z1", source: { type: "user", userId: uid(1) }, message: { type: "text", id: "z1", text: "x" } }] }) } });
+    assert.strictEqual(lineCalls(env, "reply").length, 0);
+  });
   test("送る：チャットした人に500人ずつ送り、二度目は送らない", () => {
     const env = mk(); seedUsers(env, 620);
     const r = env.run("moveAnnounceSend")();
