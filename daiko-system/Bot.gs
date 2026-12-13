@@ -1082,3 +1082,60 @@ function switchBackToOldLine() {
   notifyAdmin("↩️ ボットを古い公式LINEに戻しました。");
   return { ok: true };
 }
+
+// ===================================================================
+// リッチメニュー（トーク画面の下に出る6つのボタン）をボタン1つで作る
+// ===================================================================
+// 使い方：関数 setupRichMenu を選んで ▷実行（何回やっても大丈夫。前のメニューは自動で消える）
+// 画像を変えたいときは、スクリプト プロパティ RICH_MENU_IMAGE に画像のURL（横2500×縦1686）を入れる
+var RICHMENU = {
+  NAME: "じょーじメニュー",
+  IMAGE_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/richmenu.jpg",
+  // 左上から右へ、上の段→下の段の順。form:true は注文フォームを開く
+  BUTTONS: [
+    { label: "注文する", form: true },
+    { label: "料金表", text: "料金" },
+    { label: "注文の流れ", text: "流れ" },
+    { label: "実績・口コミ", text: "実績" },
+    { label: "よくある質問", text: "質問" },
+    { label: "問い合わせ", text: "【このままメッセージどうぞ】" }
+  ]
+};
+
+function richMenuBody() {
+  var xs = [0, 833, 1667], ws = [833, 834, 833];
+  return {
+    size: { width: 2500, height: 1686 }, selected: true, name: RICHMENU.NAME, chatBarText: "メニュー",
+    areas: RICHMENU.BUTTONS.map(function (b, i) {
+      return {
+        bounds: { x: xs[i % 3], y: i < 3 ? 0 : 843, width: ws[i % 3], height: 843 },
+        action: b.form ? { type: "uri", label: b.label, uri: appUrl() } : { type: "message", label: b.label, text: b.text }
+      };
+    })
+  };
+}
+
+function setupRichMenu() {
+  var fail = function (why) { Logger.log("★ メニューを作れませんでした：" + why); return { ok: false, reason: why }; };
+  if (!prop("LINE_TOKEN")) return fail("LINE_TOKEN がありません");
+  var img = UrlFetchApp.fetch(prop("RICH_MENU_IMAGE") || RICHMENU.IMAGE_URL, { muteHttpExceptions: true });
+  if (img.getResponseCode() !== 200) return fail("画像を読み込めません（" + img.getResponseCode() + "）");
+  var made = lineApi("/v2/bot/richmenu", "post", richMenuBody());
+  if (made.code !== 200 || !made.data.richMenuId) return fail("作成 " + made.code + " " + clip(made.text, 150));
+  var id = made.data.richMenuId;
+  var up = UrlFetchApp.fetch("https://api-data.line.me/v2/bot/richmenu/" + id + "/content", {
+    method: "post", contentType: "image/jpeg", headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
+    payload: img.getBlob().getBytes(), muteHttpExceptions: true
+  });
+  if (up.getResponseCode() !== 200) { lineApi("/v2/bot/richmenu/" + id, "delete"); return fail("画像のアップロード " + up.getResponseCode() + " " + clip(up.getContentText(), 150)); }
+  var def = lineApi("/v2/bot/user/all/richmenu/" + id, "post");
+  if (def.code !== 200) { lineApi("/v2/bot/richmenu/" + id, "delete"); return fail("全員に表示 " + def.code + " " + clip(def.text, 150)); }
+  // 前にこの関数で作ったメニューは消す（ほかの方法で作ったメニューはさわらない）
+  var removed = 0;
+  ((lineApi("/v2/bot/richmenu/list").data || {}).richmenus || []).forEach(function (m) {
+    if (m.name === RICHMENU.NAME && m.richMenuId !== id && lineApi("/v2/bot/richmenu/" + m.richMenuId, "delete").code === 200) removed++;
+  });
+  Logger.log("✅ メニューを作りました。LINEのトーク画面を一度閉じて開き直すと、下に出ます。" + (removed ? "（前のメニュー " + removed + "個を消しました）" : ""));
+  return { ok: true, id: id, removed: removed };
+}
+

@@ -27,7 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
-  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "" };
+  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0 };
 
   function colToIdx(c) { return c - 1; }
   function makeSheet(name) {
@@ -113,10 +113,15 @@ function makeEnv(props, opts) {
     UrlFetchApp: {
       fetch: (url, opts) => {
         opts = opts || {};
-        const body = opts.payload ? JSON.parse(opts.payload) : null;
+        const body = typeof opts.payload === "string" && /json/.test(opts.contentType || "") ? JSON.parse(opts.payload) : (typeof opts.payload === "string" ? (() => { try { return JSON.parse(opts.payload); } catch (e) { return opts.payload; } })() : null);
         fetchLog.push({ url, method: opts.method || "get", body, headers: opts.headers || {} });
         if (url.indexOf("api.line.me/v2/bot/message") >= 0 && body) body.messages.forEach(m => ALL_LINE_TEXTS.push(m.text));
-        const res = (code, text) => ({ getResponseCode: () => code, getContentText: () => text });
+        const res = (code, text) => ({ getResponseCode: () => code, getContentText: () => text, getBlob: () => ({ getBytes: () => [1, 2, 3] }) });
+        if (url.indexOf("raw.githubusercontent.com") >= 0 || url.indexOf("img.test") >= 0) return res(lineQuota.imageFail || 200, "IMG");
+        if (/\/v2\/bot\/richmenu$/.test(url)) { const id = "rm-" + (lineQuota.richmenus.length + 1); lineQuota.richmenus.push({ richMenuId: id, name: body.name }); return res(200, JSON.stringify({ richMenuId: id })); }
+        if (/\/v2\/bot\/richmenu\/list$/.test(url)) return res(200, JSON.stringify({ richmenus: lineQuota.richmenus }));
+        if (/\/richmenu\/[^/]+\/content$/.test(url) && lineQuota.uploadFail) return res(lineQuota.uploadFail, "bad image");
+        if (/\/v2\/bot\/richmenu\/[^/]+$/.test(url) && opts.method === "delete") { lineQuota.richmenus = lineQuota.richmenus.filter(m => url.slice(-m.richMenuId.length - 1) !== "/" + m.richMenuId); return res(200, "{}"); }
         if (url.indexOf("api.anthropic.com") >= 0) {
           const next = aiQueue.shift();
           if (!next) return res(500, "no scripted ai response");
@@ -1235,6 +1240,46 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(!("OLD_LINE_TOKEN" in p) && !("OLD_WEBHOOK_KEY" in p));
     assert.strictEqual(env.run("switchToNewLine")().ok, true);
     assert.strictEqual(p.LINE_TOKEN, "NEWTOKEN"); assert.strictEqual(p.OLD_LINE_TOKEN, "OLDTOKEN");
+  });
+}
+
+// ---------------- 5e. リッチメニュー ----------------
+{
+  const mk = () => { const env = makeEnv(Object.assign({}, BASE_PROPS, { APP_URL: "https://script.test/exec" })); env.run("setup")(); return env; };
+  test("リッチメニュー：6つのボタン（注文する＝フォーム、ほか＝決まった言葉）を作って全員に表示する", () => {
+    const env = mk();
+    const r = env.run("setupRichMenu")();
+    assert.strictEqual(r.ok, true);
+    const create = env.fetchLog.find(c => /\/v2\/bot\/richmenu$/.test(c.url));
+    const a = create.body.areas;
+    assert.strictEqual(a.length, 6);
+    assert.deepStrictEqual(a[0].action, { type: "uri", label: "注文する", uri: "https://script.test/exec" });
+    assert.deepStrictEqual(a.slice(1).map(x => x.action.text), ["料金", "流れ", "実績", "質問", "【このままメッセージどうぞ】"]);
+    // ボタンの場所がすき間なく画面を埋める
+    let area = 0; a.forEach(x => { area += x.bounds.width * x.bounds.height; assert.ok(x.bounds.x + x.bounds.width <= 2500 && x.bounds.y + x.bounds.height <= 1686); });
+    assert.strictEqual(area, 2500 * 1686);
+    const fixed = env.run("FIXED_REPLIES");
+    a.slice(1).forEach(x => assert.ok(fixed[x.action.text] && fixed[x.action.text].indexOf("【未設定】") < 0, "ボタンの言葉に返事がない: " + x.action.text));
+    const up = env.fetchLog.find(c => /api-data\.line\.me\/v2\/bot\/richmenu\/rm-1\/content$/.test(c.url));
+    assert.ok(up, "画像を送っていない");
+    assert.ok(env.fetchLog.some(c => /\/user\/all\/richmenu\/rm-1$/.test(c.url)), "全員に表示していない");
+  });
+  test("リッチメニュー：もう一度実行すると、前に作ったメニューだけ消す", () => {
+    const env = mk();
+    env.lineQuota.richmenus.push({ richMenuId: "manual", name: "手作り" });
+    env.run("setupRichMenu")(); const r = env.run("setupRichMenu")();
+    assert.strictEqual(r.removed, 1);
+    assert.ok(env.lineQuota.richmenus.some(m => m.richMenuId === "manual"), "ほかの方法で作ったメニューを消した");
+    assert.strictEqual(env.lineQuota.richmenus.filter(m => m.name === "じょーじメニュー").length, 1);
+  });
+  test("リッチメニュー：画像が読めない／アップロード失敗なら、作りかけを残さない", () => {
+    const env = mk(); env.lineQuota.imageFail = 404;
+    assert.strictEqual(env.run("setupRichMenu")().ok, false);
+    assert.strictEqual(env.lineQuota.richmenus.length, 0);
+    const e2 = mk(); e2.lineQuota.uploadFail = 400;
+    assert.strictEqual(e2.run("setupRichMenu")().ok, false);
+    assert.strictEqual(e2.lineQuota.richmenus.length, 0, "作りかけのメニューが残った");
+    assert.ok(!e2.fetchLog.some(c => /\/user\/all\/richmenu\//.test(c.url)), "失敗したのに全員に表示した");
   });
 }
 
