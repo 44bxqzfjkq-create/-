@@ -643,6 +643,9 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const r1 = lineCalls(env, "reply").length;
     handle("U7", "おーい");
     assert.strictEqual(lineCalls(env, "reply").length, r1, "30分たっていないのに、また「確認中」を送った");
+    // チャット中：20分おきにやり取りが続いても、一度も割り込まない
+    for (let i = 0; i < 4; i++) { env.docStore["hold_U7"] = String(Date.now() - 20 * 60000); handle("U7", "はい" + i); }
+    assert.strictEqual(lineCalls(env, "reply").length, r1, "チャット中に「確認中」が割り込んだ");
     handle("U7", "料金"); // 決まった返事は、担当者待ちでも返る
     assert.ok(lastReply().indexOf("料金表") >= 0);
 

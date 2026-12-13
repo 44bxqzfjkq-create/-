@@ -27,7 +27,7 @@ var BOT = {
   DONE_REPLY: "🎉 確認できました！\nありがとうございます🙌\n\n✅ これで完了です！",
   THANKS_REPLY: "😊 こちらこそ\nありがとうございます！\n\n気になることがあれば\nお気軽にどうぞ💬",
   HOLD_REPLY: "⏳ お待たせしています\n担当者が確認中です🙏\n順番にご連絡しますので\nもう少しお待ちください",
-  HOLD_SILENT_MINUTES: 30, // 担当者待ちになってから（または前回の「確認中」から）この時間は、ボットは黙っている
+  HOLD_SILENT_MINUTES: 30, // 担当者待ちのお客さんが、この時間あいだを空けて送ってきたときだけ「確認中です」を送る
   REVIEW_THANKS: "⭐ 感想ありがとう\nございます！\n\nとても励みになります😊\nまたいつでも\nお待ちしております",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
   LINE_WIDTH: 14,           // スマホの吹き出し1行に収める幅（全角で14文字ぶん）
@@ -579,13 +579,14 @@ function handleTextMessage(userId, replyToken, rawText) {
     return;
   }
   // 6. 担当者が対応中のお客さん：ボットは口を挟まず、担当者に知らせる
-  //    「確認中です」は、30分たってもまだ担当者待ちのときだけ（あなたがチャットしている最中に割り込まないように）
+  //    「確認中です」は、お客さんが30分以上待たされたあとに送ってきたときだけ。
+  //    やり取りが続いている間（チャット中）は、お客さんが送るたびに時計が0に戻るので、割り込まない
   if (rec.status === "担当者待ち") {
     if (holdReplyDue(userId)) {
       lineReply(replyToken, BOT.HOLD_REPLY);
       addHistory(userId, text, BOT.HOLD_REPLY);
-      startHoldClock(userId);
     }
+    startHoldClock(userId);
     upsertLineRecord(userId, name, {});
     if (staffPingAllowed(userId)) notifyStaff(name, orders, text, "担当者待ちのお客さんから、続けてメッセージが届きました（10分に1回だけ知らせます）");
     return;
@@ -625,7 +626,7 @@ function aiAllowed(userId) {
   return true;
 }
 
-/** 「確認中です」を送る時計（担当者待ちになった時・確認中を送った時・管理ページから返信した時に、0に戻す）*/
+/** 「確認中です」を送る時計（担当者待ちになった時・お客さんが送ってきた時・管理ページから返信した時に、0に戻す）*/
 function startHoldClock(userId) { PropertiesService.getDocumentProperties().setProperty("hold_" + userId, String(Date.now())); }
 function holdReplyDue(userId) {
   var t = Number(PropertiesService.getDocumentProperties().getProperty("hold_" + userId) || 0);
