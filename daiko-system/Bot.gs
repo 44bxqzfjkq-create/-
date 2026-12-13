@@ -1139,3 +1139,32 @@ function setupRichMenu() {
   return { ok: true, id: id, removed: removed };
 }
 
+// ===================================================================
+// Discordのテスト：6つのチャンネルに「テスト」を送って、届くか確かめる
+// ===================================================================
+// 使い方：関数 testDiscord を選んで ▷実行 → 実行ログに、チャンネルごとの結果が出る
+var DISCORD_CHANNELS = [
+  { key: "DISCORD_NORMAL", name: "通常（ふつうの注文・お知らせ）", must: true },
+  { key: "DISCORD_PRIORITY", name: "優先（優先権つきの注文）", must: true },
+  { key: "DISCORD_MANAGER", name: "AI店長" },
+  { key: "DISCORD_ANALYST", name: "分析係" },
+  { key: "DISCORD_IMPROVER", name: "改善係" },
+  { key: "DISCORD_PROMOTER", name: "広報係" }
+];
+
+function testDiscord() {
+  var results = DISCORD_CHANNELS.map(function (ch) {
+    var url = prop(ch.key);
+    if (!url) return { key: ch.key, ok: false, why: ch.must ? "★ まだ入っていません" : "入っていません（通常チャンネルに届きます）" };
+    if (!/^https:\/\/(discord\.com|discordapp\.com|discord\.test)\/api\/webhooks\//.test(url)) return { key: ch.key, ok: false, why: "★ DiscordのウェブフックURLではないようです" };
+    var code = 0;
+    try {
+      code = UrlFetchApp.fetch(url, { method: "post", contentType: "application/json", muteHttpExceptions: true,
+        payload: JSON.stringify({ content: "✅ テスト送信：このチャンネルは「" + ch.name + "」用です" }) }).getResponseCode();
+    } catch (e) {}
+    return { key: ch.key, ok: code >= 200 && code < 300, why: code === 404 ? "★ このURLは消されています（作り直してください）" : "★ 送れませんでした（" + code + "）" };
+  });
+  results.forEach(function (r, i) { Logger.log((r.ok ? "✅ " : "　 ") + DISCORD_CHANNELS[i].name + "（" + r.key + "）：" + (r.ok ? "届きました" : r.why)); });
+  return results;
+}
+

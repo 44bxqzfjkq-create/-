@@ -1283,6 +1283,21 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   });
 }
 
+// ---------------- 5f. Discordのテスト ----------------
+test("Discordのテスト：入っているチャンネルにだけ送り、入っていない・おかしいURLを教える", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_MANAGER: "https://discord.test/api/webhooks/1/a", DISCORD_ANALYST: "https://example.com/x",
+    DISCORD_NORMAL: "https://discord.test/api/webhooks/2/b", DISCORD_PRIORITY: "" }));
+  const r = env.run("testDiscord")();
+  const by = {}; Array.from(r).forEach(x => { by[x.key] = x; });
+  assert.strictEqual(by.DISCORD_NORMAL.ok, true); assert.strictEqual(by.DISCORD_MANAGER.ok, true);
+  assert.strictEqual(by.DISCORD_PRIORITY.ok, false); assert.ok(by.DISCORD_PRIORITY.why.indexOf("まだ") >= 0);
+  assert.strictEqual(by.DISCORD_ANALYST.ok, false);
+  const sent = discordCalls(env);
+  assert.strictEqual(sent.length, 2, "入っていない／おかしいURLに送った");
+  assert.ok(sent.some(c => c.body.content.indexOf("AI店長") >= 0));
+  assert.ok(!env.fetchLog.some(c => c.url.indexOf("example.com") >= 0), "Discord以外のURLに送った");
+});
+
 // ---------------- 6. スマホでの見え方 ----------------
 test("ボットが送る文章は、どの行もスマホの吹き出しに収まる（全角14文字ぶんまで）", () => {
   const width = (line) => { // Bot.gs とは別に、ここで独立して計算する
