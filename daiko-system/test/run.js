@@ -27,7 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
-  const lineQuota = { type: "none", value: 0, used: 0, fail: 0 };
+  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "" };
 
   function colToIdx(c) { return c - 1; }
   function makeSheet(name) {
@@ -66,7 +66,11 @@ function makeEnv(props, opts) {
   const ctx = {
     console, Logger: { log: (m) => logs.push(String(m)) },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null) }),
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in props ? props[k] : null),
+        setProperty: (k, v) => { props[k] = String(v); },
+        setProperties: (o) => { Object.keys(o).forEach((k) => { props[k] = String(o[k]); }); },
+        deleteProperty: (k) => { delete props[k]; } }),
       getDocumentProperties: () => ({ getProperty: (k) => (k in docStore ? docStore[k] : null), setProperty: (k, v) => { docStore[k] = v; }, deleteProperty: (k) => { delete docStore[k]; }, deleteAllProperties: () => { Object.keys(docStore).forEach(k => delete docStore[k]); } })
     },
     CacheService: { getScriptCache: () => ({
@@ -123,6 +127,7 @@ function makeEnv(props, opts) {
         if (url.indexOf("/profile/") >= 0) return res(200, JSON.stringify({ displayName: "花子" }));
         if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
         if (/\/message\/quota\/consumption$/.test(url)) return res(200, JSON.stringify({ totalUsage: lineQuota.used }));
+        if (/\/message\/push$/.test(url) && lineQuota.pushRejectToken && (opts.headers || {}).Authorization === "Bearer " + lineQuota.pushRejectToken) return res(400, '{"message":"Failed to send messages"}');
         if (/\/message\/(multicast|broadcast)$/.test(url) && lineQuota.fail) return res(lineQuota.fail, '{"message":"limit"}');
         if (url.indexOf("discord.test") >= 0 && url.indexOf("wait=true") >= 0) return res(200, JSON.stringify({ id: "MSG" + fetchLog.length }));
         return res(200, "{}");
@@ -1159,6 +1164,77 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(e2.run("moveAnnounceSend")().ok, false);
     assert.ok(!("MOVE_SENT_AT" in e2.docStore), "失敗したのに送信済みにした");
     assert.ok(discordCalls(e2).some(c => c.body && c.body.content && c.body.content.indexOf("送れませんでした") >= 0));
+  });
+
+  // --- 新しい値を3つ入れて switchToNewLine を実行するだけで切り替わる ---
+  const mkSwitch = (extra) => {
+    const props = Object.assign({}, BASE_PROPS, { WEBHOOK_KEY: "oldkey", LINE_TOKEN: "OLDTOKEN", LINE_BASIC_ID: "@oldshop",
+      NEW_LINE_ID: "073vyqri", NEW_LINE_TOKEN: "NEWTOKEN", NEW_WEBHOOK_KEY: "newkey" }, extra || {});
+    const env = makeEnv(props); env.run("setup")(); env.props = props; return env;
+  };
+  const postTo = (env, key, id, u, text) => env.run("doPost")({ parameter: { key }, postData: { contents: JSON.stringify({ events: [
+    { type: "message", replyToken: "rt-" + id, webhookEventId: id, source: { type: "user", userId: u }, message: { type: "text", id, text } }] }) } });
+
+  test("切り替え：古い値は自動で OLD_ に保存され、新しい値に入れ替わる", () => {
+    const env = mkSwitch();
+    const r = env.run("switchToNewLine")();
+    assert.strictEqual(r.ok, true);
+    const p = env.props;
+    assert.strictEqual(p.LINE_TOKEN, "NEWTOKEN"); assert.strictEqual(p.WEBHOOK_KEY, "newkey"); assert.strictEqual(p.LINE_BASIC_ID, "@073vyqri");
+    assert.strictEqual(p.OLD_LINE_TOKEN, "OLDTOKEN"); assert.strictEqual(p.OLD_WEBHOOK_KEY, "oldkey"); assert.strictEqual(p.OLD_LINE_BASIC_ID, "@oldshop");
+    assert.ok(!("NEW_LINE_TOKEN" in p) && !("NEW_WEBHOOK_KEY" in p), "新しいトークンが二重に残っている");
+    assert.strictEqual(p.NEW_LINE_ID, "073vyqri", "案内に使う NEW_LINE_ID を消した");
+    // 2回目は何もしない（古い値を新しい値で上書きしない）
+    assert.strictEqual(env.run("switchToNewLine")().reason, "already");
+    assert.strictEqual(p.OLD_LINE_TOKEN, "OLDTOKEN");
+    // 新しいLINE → ふつうに動く／古いLINE → 新しいLINEを案内するだけ
+    postTo(env, "newkey", "n1", uid(1), "料金");
+    assert.strictEqual(lineCalls(env, "reply").pop().headers.Authorization, "Bearer NEWTOKEN");
+    postTo(env, "oldkey", "o1", uid(2), "料金");
+    const last = lineCalls(env, "reply").pop();
+    assert.strictEqual(last.headers.Authorization, "Bearer OLDTOKEN");
+    assert.ok(last.body.messages[0].text.indexOf("%40073vyqri") >= 0);
+    assert.strictEqual(aiCalls(env).length, 0);
+  });
+  test("切り替え：足りない値があれば何も変えない／合言葉が今と同じなら止める", () => {
+    const env = mkSwitch({ NEW_LINE_TOKEN: "" });
+    const r = env.run("switchToNewLine")();
+    assert.strictEqual(r.ok, false); assert.deepStrictEqual(Array.from(r.missing), ["NEW_LINE_TOKEN"]);
+    assert.strictEqual(env.props.LINE_TOKEN, "OLDTOKEN"); assert.ok(!("OLD_LINE_TOKEN" in env.props));
+    const e2 = mkSwitch({ NEW_WEBHOOK_KEY: "oldkey" });
+    assert.strictEqual(e2.run("switchToNewLine")().reason, "samekey");
+    assert.strictEqual(e2.props.LINE_TOKEN, "OLDTOKEN");
+  });
+  test("お知らせは、切り替えの前でも後でも古い公式LINEから送る", () => {
+    for (const switchFirst of [false, true]) {
+      const env = mkSwitch(); seedUsers(env, 3);
+      if (switchFirst) env.run("switchToNewLine")();
+      assert.strictEqual(env.run("moveAnnounceSend")().ok, true);
+      const m = multis(env);
+      assert.strictEqual(m.length, 1); assert.strictEqual(m[0].headers.Authorization, "Bearer OLDTOKEN", "新しいLINEから送ってしまった");
+      assert.ok(m[0].body.messages[0].text.indexOf("%40073vyqri") >= 0);
+      const q = env.fetchLog.filter(c => /\/message\/quota/.test(c.url));
+      assert.ok(q.length && q.every(c => c.headers.Authorization === "Bearer OLDTOKEN"), "送れる数を新しいLINEで調べた");
+    }
+  });
+  test("切り替え後も、古いLINEのお客さんへの連絡（納品など）は古いLINEから届く", () => {
+    const env = mkSwitch(); env.run("switchToNewLine")();
+    env.lineQuota.pushRejectToken = "NEWTOKEN"; // 新しいLINEの友だちではない
+    assert.strictEqual(env.run("linePush")(uid(5), "納品しました"), true);
+    const pushes = lineCalls(env, "push");
+    assert.deepStrictEqual(pushes.map(c => c.headers.Authorization), ["Bearer NEWTOKEN", "Bearer OLDTOKEN"]);
+    env.lineQuota.pushRejectToken = "";
+    env.run("linePush")(uid(6), "x");
+    assert.strictEqual(lineCalls(env, "push").length, 3, "新しいLINEで届いたのに古いLINEからも送った");
+  });
+  test("元に戻す：switchBackToOldLine で切り替え前に戻り、もう一度切り替えられる", () => {
+    const env = mkSwitch(); env.run("switchToNewLine")();
+    assert.strictEqual(env.run("switchBackToOldLine")().ok, true);
+    const p = env.props;
+    assert.strictEqual(p.LINE_TOKEN, "OLDTOKEN"); assert.strictEqual(p.WEBHOOK_KEY, "oldkey"); assert.strictEqual(p.LINE_BASIC_ID, "@oldshop");
+    assert.ok(!("OLD_LINE_TOKEN" in p) && !("OLD_WEBHOOK_KEY" in p));
+    assert.strictEqual(env.run("switchToNewLine")().ok, true);
+    assert.strictEqual(p.LINE_TOKEN, "NEWTOKEN"); assert.strictEqual(p.OLD_LINE_TOKEN, "OLDTOKEN");
   });
 }
 

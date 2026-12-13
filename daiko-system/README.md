@@ -232,14 +232,20 @@ LINEボットは、その間のお客さんからの質問に自動で答えま�
 
 **公式LINEの引っ越し（新しいアカウントに移るとき）**
 1. 新しい公式LINEを作る（ログインに使うメールアドレスとパスワードは必ず控える。2段階認証もオンに）
-2. スクリプト プロパティに `NEW_LINE_ID`（新しい公式LINEの @ID）を入れる
+2. スクリプト プロパティに **3つ追加するだけ**（今ある値はさわらない）
+   - `NEW_LINE_ID`：新しい公式LINEの @ID
+   - `NEW_LINE_TOKEN`：新しい公式LINEのチャネルアクセストークン
+   - `NEW_WEBHOOK_KEY`：新しい公式LINEの Webhook URL の `key=` のあとの合言葉
 3. 関数 `moveAnnouncePreview` を実行 → 実行ログで、送る文章・人数・今月あと送れる数を確認（まだ送らない）
-4. 関数 `moveAnnounceSend` を実行 → 今の公式LINEから「新しいLINEに移りました」と友だち追加リンクを送る
+4. 関数 `moveAnnounceSend` を実行 → 古い公式LINEから「新しいLINEに移りました」と友だち追加リンクを送る
    - 送る相手は「チャットしたことがある人」（「無視」の人とテストは除く）。友だち全員に送るときは `MOVE_TARGET` に `all`
    - 二重には送りません。今月の送信数が足りないときは、1通も送りません
-5. 進行中の注文を、今の公式LINEのうちに終わらせる（新しいLINEでは、お客さんのIDが変わるため）
-   - 切り替える前に、今の `LINE_TOKEN` の値を `OLD_LINE_TOKEN` に、今の `WEBHOOK_KEY` の値を `OLD_WEBHOOK_KEY` にコピーしておくと、切り替えたあとも、古い公式LINEにメッセージを送ってきた人に、新しい公式LINEを自動で案内します（1人1日1回。返事なので送信数に数えられない）
-6. 切り替え：新しいLINEで Messaging API を使えるようにして、スクリプト プロパティの `LINE_TOKEN`・`LINE_BASIC_ID` を新しいものに、`WEBHOOK_KEY` も新しい合言葉に変える → 新しいLINEのWebhook URLに `…/exec?key=新しい合言葉` を入れる（古いLINEからの通知は、合言葉が合わないので無視されます）
+5. 関数 `switchToNewLine` を実行 → ボットが新しい公式LINEに切り替わる
+   - 古いトークン・古い合言葉の保存（`OLD_…`）と、新しい値への入れ替えは**自動**。手でコピーしなくてよい
+   - 切り替えたあとも、古い公式LINEにメッセージを送ってきた人には、新しい公式LINEを自動で案内します（1人1日1回。返事なので送信数に数えられない）
+   - 古いLINEで受けた注文の納品などの連絡は、古いLINEから届きます
+   - 4と5はどちらを先にやっても大丈夫。元に戻すときは `switchBackToOldLine`
+6. 新しいLINE Developers の Webhook URL が `…/exec?key=（NEW_WEBHOOK_KEY に入れた合言葉）` になっているか確認
 7. 自分のLINEで `ID確認`（テストモードのとき）→ `TEST_USER_ID` も新しいIDに
 
 **管理者**
@@ -280,7 +286,7 @@ LINEボットは、その間のお客さんからの質問に自動で答えま�
 
 ## まだ確認できていないこと（本物のLINE・Googleでの最初のテストで確認してください）
 
-このフォルダのテスト（`node daiko-system/test/run.js`）は、Google・LINE・Claude・Discordの代わりに仮の部品を使って、94項目の動きを確認したものです。ボットが送る文章が、スマホの吹き出しで変なところで折り返さない長さ（1行＝全角14文字ぶんまで）になっていることも、テストで確かめています。本物のサービスにはつないでいません。
+このフォルダのテスト（`node daiko-system/test/run.js`）は、Google・LINE・Claude・Discordの代わりに仮の部品を使って、99項目の動きを確認したものです。ボットが送る文章が、スマホの吹き出しで変なところで折り返さない長さ（1行＝全角14文字ぶんまで）になっていることも、テストで確かめています。本物のサービスにはつないでいません。
 
 - 代行中に送る「確認番号」は、LINEのログインで「別の端末に表示された番号を、スマホのLINEに入力する」形の確認を想定しています。LINE側の画面の流れが違ったら教えてください
 - 「LINEで受付を完了する」ボタンのリンクの形（`https://line.me/R/oaMessage/@ID/?文章`）は、LINE公式の資料を確認できないまま、私の知識で作っています。開かないときは、画面の文章をコピーして送る方法を使えます。そのときは教えてください
@@ -316,9 +322,9 @@ LINEボットは、その間のお客さんからの質問に自動で答えま�
 やり直すのはLINEの部分だけです。Apps Script・スプレッドシート・フォーム・管理ページ・Discord・ClaudeのAPIキー・AIスタッフはそのまま使えます。
 
 1. **新しい公式LINEを作る**：ログインのメールアドレスとパスワードを2か所にメモ、2段階認証をオン、自分の別アカウントも管理者に追加（設定 → 権限管理）。新しい@IDをメモ
-2. **古いLINEから引っ越しのお知らせ**：`NEW_LINE_ID` を入れて `moveAnnouncePreview` → `moveAnnounceSend`。進行中の注文は古いLINEのうちに終わらせる（新しいLINEではお客さんのIDが変わる）
+2. **古いLINEから引っ越しのお知らせ**：上の「公式LINEの引っ越し」の 2〜4（`NEW_LINE_ID`・`NEW_LINE_TOKEN`・`NEW_WEBHOOK_KEY` を追加 → `moveAnnouncePreview` → `moveAnnounceSend`）
 3. **Messaging APIを使えるようにする**：Official Account Manager → 設定 → Messaging API → 利用する → LINE Developers のチャネル →「Messaging API設定」でチャネルアクセストークン（長期）を発行
-4. **スクリプト プロパティを書き換え**：`LINE_TOKEN`（新しいトークン）、`LINE_BASIC_ID`（新しい@ID）、`WEBHOOK_KEY`（新しい合言葉）、`TEST_MODE` = `on` → `checkSecrets`
+4. **切り替え**：関数 `switchToNewLine` を実行（`LINE_TOKEN`・`LINE_BASIC_ID`・`WEBHOOK_KEY` の書き換えは自動）→ `checkSecrets`
 5. **つなぐ**：LINE Developers の Webhook URL に `…/exec?key=新しい合言葉`、Webhookの利用をオン。Official Account Manager の応答設定は、チャット オン・あいさつ オン・Webhook オン・応答方法「手動チャット」。古いLINEからの通知は合言葉が合わないので無視される
 6. **テスト**：`ID確認` → `TEST_USER_ID` を書き換え。`料金` `流れ` `質問` `実績` `進捗`、パスワードの止め方、注文〜完了の通し
 7. **あいさつメッセージとリッチメニュー**（注文する＝フォームのリンク、料金、流れ、質問、実績、【このままメッセージどうぞ】）

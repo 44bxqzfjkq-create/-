@@ -331,8 +331,19 @@ function linePush(userId, text) {
     payload: JSON.stringify({ to: userId, messages: [{ type: "text", text: clip(text, 4900) }] }),
     muteHttpExceptions: true
   });
-  if (res.getResponseCode() !== 200) Logger.log("LINEプッシュエラー " + res.getResponseCode());
-  return res.getResponseCode() === 200;
+  var code = res.getResponseCode();
+  // 引っ越し前のお客さん（古い公式LINEの友だち）には、古いアカウントから送る
+  var oldToken = prop("OLD_LINE_TOKEN");
+  if (code !== 200 && oldToken && oldToken !== token) {
+    code = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/push", {
+      method: "post", contentType: "application/json",
+      headers: { Authorization: "Bearer " + oldToken },
+      payload: JSON.stringify({ to: userId, messages: [{ type: "text", text: clip(text, 4900) }] }),
+      muteHttpExceptions: true
+    }).getResponseCode();
+  }
+  if (code !== 200) Logger.log("LINEプッシュエラー " + code);
+  return code === 200;
 }
 
 function getDisplayName(userId) {
@@ -875,9 +886,14 @@ function resetTestData() {
 // 公式LINEの引っ越し：今のアカウントから、新しいアカウントのお知らせを送る
 // ===================================================================
 // 使い方（Apps Script で関数を選んで ▷実行）
-//   1. スクリプト プロパティに NEW_LINE_ID（新しい公式LINEの @から始まるID）を入れる
+//   1. スクリプト プロパティに3つ追加する（今ある値は、さわらない）
+//        NEW_LINE_ID     … 新しい公式LINEの @から始まるID
+//        NEW_LINE_TOKEN  … 新しい公式LINEのトークン（チャネルアクセストークン）
+//        NEW_WEBHOOK_KEY … 新しい公式LINEの Webhook URL の最後（key= のあと）の合言葉
 //   2. moveAnnouncePreview … 送る文章・人数・今月あと何通送れるかを、実行ログに出す（送らない）
-//   3. moveAnnounceSend    … 本当に送る（1回だけ。二重に送らない）
+//   3. moveAnnounceSend    … 古い公式LINEから、お知らせを本当に送る（1回だけ。二重に送らない）
+//   4. switchToNewLine     … ボットを新しい公式LINEに切り替える（古い値の保存と入れ替えは自動）
+//      ※ 3と4はどちらを先にやっても大丈夫。元に戻すときは switchBackToOldLine
 //   送る相手：ふつうは「チャットしたことがある人」。友だち全員に送るときは MOVE_TARGET に all を入れる
 var MOVE = { CHUNK: 500 };
 
@@ -906,10 +922,13 @@ function knownLineUsers() {
   return Object.keys(ids).filter(function (u) { return !ignored[u] && u !== "TEST_USER" && /^U[0-9a-f]{32}$/i.test(u); });
 }
 
-function lineApi(path, method, body) {
+/** お知らせは「古い公式LINE」から送る（切り替えた後でも、前でも同じように動く）*/
+function moveToken() { return prop("OLD_LINE_TOKEN") || prop("LINE_TOKEN"); }
+
+function lineApi(path, method, body, token) {
   var res = UrlFetchApp.fetch("https://api.line.me" + path, {
     method: method || "get", contentType: "application/json",
-    headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
+    headers: { Authorization: "Bearer " + (token || prop("LINE_TOKEN")) },
     payload: body ? JSON.stringify(body) : undefined, muteHttpExceptions: true
   });
   var text = res.getContentText();
@@ -920,10 +939,10 @@ function lineApi(path, method, body) {
 
 /** 今月あと何通送れるか（上限なしなら Infinity）*/
 function lineQuotaLeft() {
-  var q = lineApi("/v2/bot/message/quota");
+  var q = lineApi("/v2/bot/message/quota", "get", null, moveToken());
   if (q.code !== 200) return null;
   if (q.data.type !== "limited") return Infinity;
-  var c = lineApi("/v2/bot/message/quota/consumption");
+  var c = lineApi("/v2/bot/message/quota/consumption", "get", null, moveToken());
   return Number(q.data.value || 0) - Number(c.data.totalUsage || 0);
 }
 
@@ -952,7 +971,7 @@ function moveAnnounceSend() {
   var text = moveMessage(newId), target = prop("MOVE_TARGET") === "all" ? "all" : "chatted";
   var result;
   if (target === "all") {
-    var b = lineApi("/v2/bot/message/broadcast", "post", { messages: [{ type: "text", text: text }] });
+    var b = lineApi("/v2/bot/message/broadcast", "post", { messages: [{ type: "text", text: text }] }, moveToken());
     result = b.code === 200 ? { ok: true, sent: "友だち全員" } : { ok: false, reason: "broadcast " + b.code + " " + clip(b.text, 150) };
   } else {
     var users = knownLineUsers(), left = lineQuotaLeft();
@@ -963,7 +982,7 @@ function moveAnnounceSend() {
     var done = 0;
     for (var i = 0; i < users.length; i += MOVE.CHUNK) {
       var part = users.slice(i, i + MOVE.CHUNK);
-      var m = lineApi("/v2/bot/message/multicast", "post", { to: part, messages: [{ type: "text", text: text }] });
+      var m = lineApi("/v2/bot/message/multicast", "post", { to: part, messages: [{ type: "text", text: text }] }, moveToken());
       if (m.code !== 200) { result = { ok: false, sent: done, reason: "multicast " + m.code + " " + clip(m.text, 150) }; break; }
       done += part.length;
     }
@@ -1001,4 +1020,65 @@ function handleOldAccountEvent(ev) {
 function moveAnnounceAllowResend() {
   PropertiesService.getDocumentProperties().deleteProperty("MOVE_SENT_AT");
   Logger.log("もう一度送れるようにしました。");
+}
+
+// ===================================================================
+// ボットを新しい公式LINEに切り替える（コピーや書き換えは全部ここで自動）
+// ===================================================================
+function normalizeLineId(id) {
+  id = String(id || "").trim();
+  if (id && id.charAt(0) !== "@") id = "@" + id;
+  return id;
+}
+
+function switchToNewLine() {
+  var props = PropertiesService.getScriptProperties();
+  var newToken = prop("NEW_LINE_TOKEN"), newKey = prop("NEW_WEBHOOK_KEY"), newId = normalizeLineId(prop("NEW_LINE_ID"));
+  if (!newToken && prop("OLD_LINE_TOKEN")) {
+    Logger.log("✅ もう新しい公式LINEに切り替え済みです。何もしませんでした。");
+    return { ok: false, reason: "already" };
+  }
+  var missing = [];
+  if (!newId) missing.push("NEW_LINE_ID");
+  if (!newToken) missing.push("NEW_LINE_TOKEN");
+  if (!newKey) missing.push("NEW_WEBHOOK_KEY");
+  if (missing.length) {
+    Logger.log("★ スクリプト プロパティに、まだ入っていません：" + missing.join("、"));
+    return { ok: false, reason: "missing", missing: missing };
+  }
+  var curToken = prop("LINE_TOKEN"), curKey = prop("WEBHOOK_KEY");
+  if (newKey === curKey) {
+    Logger.log("★ NEW_WEBHOOK_KEY が今の WEBHOOK_KEY と同じです。新しい公式LINEの Webhook URL の key= のあとの文字を入れてください。");
+    return { ok: false, reason: "samekey" };
+  }
+  var set = { LINE_TOKEN: newToken, WEBHOOK_KEY: newKey, LINE_BASIC_ID: newId };
+  // 古い値は自動で保存（古い公式LINEに来た人の案内・お知らせ・元に戻すときに使う）
+  if (curToken && curToken !== newToken) set.OLD_LINE_TOKEN = curToken;
+  if (curKey) set.OLD_WEBHOOK_KEY = curKey;
+  var curId = prop("LINE_BASIC_ID");
+  if (curId && curId !== newId) set.OLD_LINE_BASIC_ID = curId;
+  props.setProperties(set);
+  props.deleteProperty("NEW_LINE_TOKEN");
+  props.deleteProperty("NEW_WEBHOOK_KEY");
+  Logger.log("✅ 新しい公式LINE（" + newId + "）に切り替えました。");
+  Logger.log("・古い公式LINEに来た人には、新しいLINEの案内が自動で返ります。");
+  Logger.log("・次は新しい公式LINEで「ID確認」と送って、返事が来るか試してください。");
+  if (isTestMode()) Logger.log("※ いまテストモードです。ID確認で出たIDを TEST_USER_ID に入れると、あなたにだけ返事します。");
+  notifyAdmin("🔁 ボットを新しい公式LINE（" + newId + "）に切り替えました。");
+  return { ok: true, id: newId };
+}
+
+/** 切り替えを元に戻す（新しい値は NEW_ のほうに戻すので、もう一度 switchToNewLine できる）*/
+function switchBackToOldLine() {
+  var props = PropertiesService.getScriptProperties();
+  var oldToken = prop("OLD_LINE_TOKEN"), oldKey = prop("OLD_WEBHOOK_KEY");
+  if (!oldToken || !oldKey) { Logger.log("★ 戻す先（古い値）がありません。何もしませんでした。"); return { ok: false }; }
+  var set = { NEW_LINE_TOKEN: prop("LINE_TOKEN"), NEW_WEBHOOK_KEY: prop("WEBHOOK_KEY"), LINE_TOKEN: oldToken, WEBHOOK_KEY: oldKey };
+  var oldId = prop("OLD_LINE_BASIC_ID");
+  if (oldId) set.LINE_BASIC_ID = oldId;
+  props.setProperties(set);
+  ["OLD_LINE_TOKEN", "OLD_WEBHOOK_KEY", "OLD_LINE_BASIC_ID"].forEach(function (k) { props.deleteProperty(k); });
+  Logger.log("↩️ 古い公式LINEに戻しました。");
+  notifyAdmin("↩️ ボットを古い公式LINEに戻しました。");
+  return { ok: true };
 }
