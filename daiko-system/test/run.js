@@ -630,11 +630,19 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   });
   test("担当者待ちの間は、ボットがAIで返事をせず、担当者に知らせる／対応済にすると再開する", () => {
     const n = aiCalls(env).length, d = discordCalls(env).length;
-    handle("U7", "いつ連絡もらえますか"); // U7 は上のテストで「担当者待ち」になっている
+    const r0 = lineCalls(env, "reply").length;
+    handle("U7", "いつ連絡もらえますか"); // U7 は上のテストで「担当者待ち」になったばかり
     assert.strictEqual(aiCalls(env).length, n, "担当者待ちなのにAIを呼んだ");
-    assert.ok(lastReply().indexOf("担当者が確認中") >= 0, lastReply());
+    assert.strictEqual(lineCalls(env, "reply").length, r0, "担当者待ちになってすぐなのに「確認中」を送った（チャット中に割り込む）");
     assert.ok(discordCalls(env).length > d, "担当者に知らせていない");
     assert.ok(discordCalls(env).pop().body.content.indexOf("いつ連絡もらえますか") >= 0);
+    // 30分たってもまだ担当者待ち → 1回だけ「確認中」。続けて送られても、また30分は黙る
+    env.docStore["hold_U7"] = String(Date.now() - 31 * 60000);
+    handle("U7", "まだですか");
+    assert.ok(lastReply().indexOf("担当者が確認中") >= 0, lastReply());
+    const r1 = lineCalls(env, "reply").length;
+    handle("U7", "おーい");
+    assert.strictEqual(lineCalls(env, "reply").length, r1, "30分たっていないのに、また「確認中」を送った");
     handle("U7", "料金"); // 決まった返事は、担当者待ちでも返る
     assert.ok(lastReply().indexOf("料金表") >= 0);
 
@@ -643,8 +651,12 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(env.run("adminInquiries")("bad").ok, false);
     assert.strictEqual(env.run("adminResolveInquiry")("bad", "U7").ok, false);
     const p = lineCalls(env, "push").length;
+    env.docStore["hold_U7"] = String(Date.now() - 31 * 60000);
     assert.strictEqual(env.run("adminSendLineInquiry")("adminpw", "U7", "確認しました、返金します").ok, true);
     assert.strictEqual(lineCalls(env, "push")[p].body.to, "U7");
+    const r2 = lineCalls(env, "reply").length;
+    handle("U7", "わかりました");
+    assert.strictEqual(lineCalls(env, "reply").length, r2, "管理ページから返信した直後なのに「確認中」を送った");
     assert.strictEqual(env.run("adminResolveInquiry")("adminpw", "U7").ok, true);
     assert.ok(!env.run("adminInquiries")("adminpw").list.some(q => q.uid === "U7"));
 

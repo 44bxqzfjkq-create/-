@@ -26,7 +26,8 @@ var BOT = {
   NO_LINK_REPLY: "🔗 まだご注文とLINEが\nつながっていません。\n\n注文フォームの完了画面の\n「LINEで受付を完了する」\nボタンから送ってください🙏",
   DONE_REPLY: "🎉 確認できました！\nありがとうございます🙌\n\n✅ これで完了です！",
   THANKS_REPLY: "😊 こちらこそ\nありがとうございます！\n\n気になることがあれば\nお気軽にどうぞ💬",
-  HOLD_REPLY: "⏳ 担当者が確認中です。\n順番にご連絡しますので\nもう少しお待ちください🙏",
+  HOLD_REPLY: "⏳ お待たせしています\n担当者が確認中です🙏\n順番にご連絡しますので\nもう少しお待ちください",
+  HOLD_SILENT_MINUTES: 30, // 担当者待ちになってから（または前回の「確認中」から）この時間は、ボットは黙っている
   REVIEW_THANKS: "⭐ 感想ありがとう\nございます！\n\nとても励みになります😊\nまたいつでも\nお待ちしております",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
   LINE_WIDTH: 14,           // スマホの吹き出し1行に収める幅（全角で14文字ぶん）
@@ -416,6 +417,7 @@ function upsertLineRecord(userId, name, patch) {
     var sh = lineSheet();
     var row = findLineRow(sh, userId);
     var now = Utilities.formatDate(new Date(), CONFIG.TIMEZONE, "yyyy/MM/dd HH:mm");
+    if (patch.status === "担当者待ち" && (!row || String(sh.getRange(row, 4).getValue()) !== "担当者待ち")) startHoldClock(userId);
     if (!row) {
       sh.appendRow([now, name || "", patch.summary || "", patch.status || "ボット対応", patch.receiptNo || "", userId]);
       return;
@@ -577,9 +579,13 @@ function handleTextMessage(userId, replyToken, rawText) {
     return;
   }
   // 6. 担当者が対応中のお客さん：ボットは口を挟まず、担当者に知らせる
+  //    「確認中です」は、30分たってもまだ担当者待ちのときだけ（あなたがチャットしている最中に割り込まないように）
   if (rec.status === "担当者待ち") {
-    lineReply(replyToken, BOT.HOLD_REPLY);
-    addHistory(userId, text, BOT.HOLD_REPLY);
+    if (holdReplyDue(userId)) {
+      lineReply(replyToken, BOT.HOLD_REPLY);
+      addHistory(userId, text, BOT.HOLD_REPLY);
+      startHoldClock(userId);
+    }
     upsertLineRecord(userId, name, {});
     if (staffPingAllowed(userId)) notifyStaff(name, orders, text, "担当者待ちのお客さんから、続けてメッセージが届きました（10分に1回だけ知らせます）");
     return;
@@ -617,6 +623,13 @@ function aiAllowed(userId) {
   cache.put("ai_u_" + userId, String(u + 1), 3600);
   cache.put("ai_all", String(g + 1), 21600);
   return true;
+}
+
+/** 「確認中です」を送る時計（担当者待ちになった時・確認中を送った時・管理ページから返信した時に、0に戻す）*/
+function startHoldClock(userId) { PropertiesService.getDocumentProperties().setProperty("hold_" + userId, String(Date.now())); }
+function holdReplyDue(userId) {
+  var t = Number(PropertiesService.getDocumentProperties().getProperty("hold_" + userId) || 0);
+  return !t || Date.now() - t >= BOT.HOLD_SILENT_MINUTES * 60000;
 }
 
 /** 同じお客さんについてのDiscordへの連絡は、10分に1回まで（連投でDiscordが埋まらないように）*/
@@ -770,7 +783,9 @@ function adminSendLineInquiry(key, uid, text) {
   var row = findLineRow(sh, String(uid || ""));
   if (!row) return { ok: false, reason: "お客さんが見つかりません。" };
   if (uid === "TEST_USER") return { ok: false, reason: "テスト用の行には送れません。" };
-  return linePush(String(uid), text) ? { ok: true } : { ok: false, reason: "LINEへの送信に失敗しました。" };
+  if (!linePush(String(uid), text)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
+  startHoldClock(String(uid)); // あなたが返信した → そこから30分は「確認中です」を出さない
+  return { ok: true };
 }
 
 // ===================================================================
