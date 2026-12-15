@@ -1466,6 +1466,48 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_URL", "http://not-secure.test/a.jpg");
     assert.strictEqual(env.run("priceImageUrl")(uid(40)), "", "https でない画像を使った");
   });
+  test("予算の相談：値引きはせず、予算の中でできるメニューを案内する（AIは使わない・あなたに知らせる）", () => {
+    const env = mk(), lb = env.run("looksLikeBudgetTalk");
+    ["500円しかないです", "予算が少ないんですけど", "安くしてください", "値引きできますか", "お金がたりない", "200円までで何かできますか", "お小遣いが少なくて"].forEach(x => assert.ok(lb(x), x));
+    ["安くて助かりました", "料金", "300円ですか？", "高得点お願いします", "コイン5万"].forEach(x => assert.ok(!lb(x), x));
+    assert.strictEqual(env.run("budgetAmount")("５００円しかない"), 500);
+    assert.strictEqual(env.run("budgetAmount")("2千円まで"), 2000);
+    const d = discordCalls(env).length;
+    handle(env, uid(80), "250円しかないです");
+    const r = lastReply(env);
+    assert.ok(r.indexOf("プレイヤーレベルMAX") >= 0 && r.indexOf("200円") >= 0, r);
+    assert.ok(r.indexOf("ツムレベルMAX 1体") < 0, "予算をこえるメニューをすすめた");
+    assert.ok(r.indexOf("値引きは") >= 0);
+    assert.strictEqual(aiCalls(env).length, 0);
+    assert.ok(discordCalls(env).slice(d).some(c => c.body.content.indexOf("予算の相談") >= 0));
+    handle(env, uid(81), "安くしてくれませんか");
+    assert.ok(lastReply(env).indexOf("ご予算を教えて") >= 0, lastReply(env));
+    // 予算の中でできるメニューがない → 担当者に回す
+    handle(env, uid(82), "100円しかないです");
+    assert.ok(lastReply(env).indexOf("担当者に確認") >= 0, lastReply(env));
+    assert.strictEqual(env.run("getLineRecord")(uid(82)).status, "担当者待ち");
+  });
+  test("集計：料金表を見たのに7日以内に注文しなかった人の割合（来た場所ごと）", () => {
+    const env = mk(), now = new Date(), sh = env.sheets["受付"], ls = env.sheets["LINE記録"];
+    const seenAgo = (u, days) => ls.getRange(env.run("findLineRow")(ls, u), 10).setValue(new Date(now.getTime() - days * 86400000));
+    [90, 91, 92].forEach(n => handle(env, uid(n), "TikTokを見て来ました！料金表を見たいです👋"));
+    handle(env, uid(93), "料金"); // リンクなしで料金表を見た
+    assert.ok(ls.getRange(env.run("findLineRow")(ls, uid(93)), 10).getValue(), "料金表を見た日が記録されていない");
+    [90, 91, 92, 93].forEach(n => seenAgo(uid(n), 10));
+    sh.appendRow([new Date(now.getTime() - 8 * 86400000), "T-a", "客", "ツムレベルMAX 1体", 1, 300, "c", "", "", "完了", "", "", "", uid(90)]); // 見た2日後に注文
+    sh.appendRow([new Date(now.getTime() - 1 * 86400000), "T-b", "客", "ツムレベルMAX 1体", 1, 300, "c", "", "", "完了", "", "", "", uid(91)]); // 9日後（7日をこえている）
+    handle(env, uid(94), "インスタを見て来ました！料金表を見たいです👋"); // 見たばかり（まだ数えない）
+    const nb = {}; Array.from(env.run("sourceStats")(now).noBuy).forEach(x => { nb[x.label] = x; });
+    assert.strictEqual(nb["TikTok"].seen, 3); assert.strictEqual(nb["TikTok"].noOrder, 2); assert.strictEqual(nb["TikTok"].rate, 67);
+    assert.strictEqual(nb["リンクなし"].seen, 1);
+    assert.ok(!nb["インスタ"], "見たばかりの人を数えた");
+    const text = env.run("formatSourceStats")(env.run("sourceStats")(now));
+    assert.ok(text.indexOf("TikTok：67%（3人中2人）") >= 0, text);
+    // 2回目に料金表を見ても、最初の日は変わらない
+    const before = String(ls.getRange(env.run("findLineRow")(ls, uid(93)), 10).getValue());
+    handle(env, uid(93), "料金");
+    assert.strictEqual(String(ls.getRange(env.run("findLineRow")(ls, uid(93)), 10).getValue()), before);
+  });
   test("集計：紹介してくれた人のランキング／朝礼の分析係に、来た場所の成績と注文の一覧が渡る", () => {
     const env = mk();
     env.run("upsertLineRecord")(uid(30), "紹介マン", {});

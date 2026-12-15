@@ -131,7 +131,7 @@ function weeklyStats(now) {
 // ===================================================================
 // 来た場所（TikTok・インスタ・X・紹介）ごとの成績 ← 数字はプログラムが数える
 // ===================================================================
-var SOURCE_STATS = { DAYS: 28, MAX_ROWS_FOR_AI: 80 };
+var SOURCE_STATS = { DAYS: 28, MAX_ROWS_FOR_AI: 80, NO_ORDER_DAYS: 7 };
 
 function sourceStats(now) {
   now = now || new Date();
@@ -186,9 +186,29 @@ function sourceStats(now) {
              repeatRate: c ? Math.round(Object.keys(x.repeat).length / c * 100) : 0,
              priorityRate: x.orders ? Math.round(x.priority / x.orders * 100) : 0 };
   }).sort(function (a, b) { return (order.indexOf(a.label) + 1 || 99) - (order.indexOf(b.label) + 1 || 99); });
+  // 💸 料金表を見たのに、7日以内に注文しなかった人（料金表を見た日が、7〜35日前の人を数える）
+  var WAIT = SOURCE_STATS.NO_ORDER_DAYS * 86400000, seenFrom = new Date(from.getTime() - WAIT), seenTo = new Date(now.getTime() - WAIT);
+  var orderTimes = {};
+  if (last >= 2) sheet.getRange(2, 1, last - 1, LINE_COL).getValues().forEach(function (r) {
+    var u = String(r[LINE_COL - 1] || ""), t = toDate(r[col("受付日時") - 1]);
+    if (u && t) (orderTimes[u] = orderTimes[u] || []).push(t.getTime());
+  });
+  var noBuy = {};
+  if (ll >= 2) ls.getRange(2, 1, ll - 1, SOURCE.COL + 3).getValues().forEach(function (r) {
+    var u = String(r[5] || ""), seen = toDate(r[SOURCE.COL + 2]);
+    if (!u || !seen || seen < seenFrom || seen > seenTo) return;
+    var label = String(r[SOURCE.COL - 1] || "") || "リンクなし";
+    var x = noBuy[label] || (noBuy[label] = { label: label, seen: 0, noOrder: 0 });
+    x.seen++;
+    var bought = (orderTimes[u] || []).some(function (ot) { return ot >= seen.getTime() - 86400000 && ot <= seen.getTime() + WAIT; });
+    if (!bought) x.noOrder++;
+  });
+  var noBuyList = Object.keys(noBuy).map(function (k) { var x = noBuy[k]; x.rate = Math.round(x.noOrder / x.seen * 100); return x; })
+    .sort(function (a, b) { return (order.indexOf(a.label) + 1 || 99) - (order.indexOf(b.label) + 1 || 99); });
+
   var top = Object.keys(referrals).map(function (n) { return { name: n, count: referrals[n] }; })
     .sort(function (a, b) { return b.count - a.count; }).slice(0, 3);
-  return { from: from, to: now, list: list, referrers: top, rows: rowsForAi.slice(-SOURCE_STATS.MAX_ROWS_FOR_AI) };
+  return { from: from, to: now, list: list, referrers: top, noBuy: noBuyList, rows: rowsForAi.slice(-SOURCE_STATS.MAX_ROWS_FOR_AI) };
 }
 
 function formatSourceStats(ss) {
@@ -199,6 +219,10 @@ function formatSourceStats(ss) {
     lines.push("・" + x.label + "：LINEに来た " + x.friends + "人／注文 " + x.orders + "件（" + x.customers + "人）／売上 " + staffYen(x.revenue) +
       "／客単価 " + staffYen(x.avg) + "／リピート " + x.repeatRate + "%／優先権 " + x.priorityRate + "%");
   });
+  if (ss.noBuy && ss.noBuy.length) {
+    lines.push("💸 料金表を見たのに、" + SOURCE_STATS.NO_ORDER_DAYS + "日以内に注文しなかった人");
+    ss.noBuy.forEach(function (x) { lines.push("・" + x.label + "：" + x.rate + "%（" + x.seen + "人中" + x.noOrder + "人）"); });
+  }
   if (ss.referrers.length) lines.push("👫 紹介してくれた人：" + ss.referrers.map(function (r) { return r.name + "さん " + r.count + "人"; }).join("、"));
   return lines.join("\n");
 }
@@ -257,6 +281,7 @@ function analystReport(stats, src) {
     "2.「⚠️ 気になること」1〜2個（各1行）\n" +
     "3.「🎯 単価が高いお客さんの特徴」2〜3行：【来た場所ごとの成績】と【注文の一覧】から、どの来た場所・メニュー・曜日・時間帯・初回かリピートか・優先権の有無の組み合わせで単価が高いかを書く\n" +
     "4.「📣 力を入れるとよい媒体」1行と、その理由\n" +
+    "「料金表を見たのに注文しなかった人」の割合が高い媒体があれば、「値段が高いと感じている人が多いかもしれない」と1行で書きます（値下げはすすめません）。\n" +
     "注文が5件より少ない来た場所は「まだ判断できない」と書きます。年齢・学年・性別などは推測しません。人によって料金を変える提案はしません。",
     formatStats(stats) + (src ? "\n\n【来た場所ごとの成績】\n" + formatSourceStats(src) +
       "\n\n【注文の一覧（来た場所,金額,メニュー,曜日,時間帯,初回/リピート,優先権）】\n" + (src.rows.length ? src.rows.join("\n") : "（なし）") : ""));
