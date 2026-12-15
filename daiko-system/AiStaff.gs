@@ -128,6 +128,81 @@ function weeklyStats(now) {
   return s;
 }
 
+// ===================================================================
+// 来た場所（TikTok・インスタ・X・紹介）ごとの成績 ← 数字はプログラムが数える
+// ===================================================================
+var SOURCE_STATS = { DAYS: 28, MAX_ROWS_FOR_AI: 80 };
+
+function sourceStats(now) {
+  now = now || new Date();
+  var from = new Date(now.getTime() - SOURCE_STATS.DAYS * 86400000);
+  var map = sourceMap();
+  var groups = {}, rowsForAi = [], referrals = {};
+  var g = function (label) {
+    return groups[label] || (groups[label] = { label: label, friends: 0, orders: 0, revenue: 0, customers: {}, repeat: {}, priority: 0 });
+  };
+  // LINEに来た人（期間内に来た日が記録された人）
+  Object.keys(map).forEach(function (u) {
+    var m = map[u];
+    if (m.referrer) { var rn = (map[m.referrer] && map[m.referrer].name) || "（名前不明）"; referrals[rn] = (referrals[rn] || 0) + 1; }
+  });
+  var ls = lineSheet(), ll = ls.getLastRow();
+  if (ll >= 2) {
+    ls.getRange(2, 1, ll - 1, SOURCE.COL + 2).getValues().forEach(function (r) {
+      var label = String(r[SOURCE.COL - 1] || ""), t = toDate(r[SOURCE.COL + 1]);
+      if (label && t && t >= from && t <= now) g(label).friends++;
+    });
+  }
+  var sheet = ordersSheet(), last = sheet ? sheet.getLastRow() : 0;
+  if (last >= 2) {
+    var rows = sheet.getRange(2, 1, last - 1, LINE_COL).getValues().map(function (r) {
+      return { t: toDate(r[col("受付日時") - 1]), ok: countsForSales(r[col("受付日時") - 1]),
+               amount: Number(r[col("金額") - 1]) || 0, menu: String(r[col("希望メニュー") - 1] || ""),
+               key: statKey(r[col("連絡先") - 1]), line: String(r[LINE_COL - 1] || "") };
+    }).filter(function (r) { return r.t; }).sort(function (a, b) { return a.t - b.t; });
+    var seen = {};
+    rows.forEach(function (r) {
+      var who = r.line || r.key;
+      var repeat = !!(who && seen[who]);
+      if (who) seen[who] = true;
+      if (!(r.t >= from && r.t <= now) || !r.ok) return;
+      var label = r.line ? ((map[r.line] && map[r.line].label) || "リンクなし") : "未連携";
+      var x = g(label);
+      x.orders++; x.revenue += r.amount;
+      if (who) { x.customers[who] = true; if (repeat) x.repeat[who] = true; }
+      var pri = r.menu.indexOf("依頼優先権") >= 0;
+      if (pri) x.priority++;
+      var j = new Date(r.t.getTime() + 9 * 3600000); // 日本時間（夏時間なし）
+      var h = j.getUTCHours();
+      rowsForAi.push([label, r.amount, r.menu.replace(/,/g, "／"), "日月火水木金土".charAt(j.getUTCDay()),
+        h < 5 ? "深夜" : h < 11 ? "朝" : h < 17 ? "昼" : "夜", repeat ? "リピート" : "初回", pri ? "優先あり" : "優先なし"].join(","));
+    });
+  }
+  var order = ["TikTok", "インスタ", "X", "紹介", "リンクなし", "未連携"];
+  var list = Object.keys(groups).map(function (k) {
+    var x = groups[k], c = Object.keys(x.customers).length;
+    return { label: k, friends: x.friends, orders: x.orders, revenue: x.revenue, customers: c,
+             avg: x.orders ? Math.round(x.revenue / x.orders) : 0,
+             repeatRate: c ? Math.round(Object.keys(x.repeat).length / c * 100) : 0,
+             priorityRate: x.orders ? Math.round(x.priority / x.orders * 100) : 0 };
+  }).sort(function (a, b) { return (order.indexOf(a.label) + 1 || 99) - (order.indexOf(b.label) + 1 || 99); });
+  var top = Object.keys(referrals).map(function (n) { return { name: n, count: referrals[n] }; })
+    .sort(function (a, b) { return b.count - a.count; }).slice(0, 3);
+  return { from: from, to: now, list: list, referrers: top, rows: rowsForAi.slice(-SOURCE_STATS.MAX_ROWS_FOR_AI) };
+}
+
+function formatSourceStats(ss) {
+  var lines = ["🎯 来た場所ごとの成績（" + staffMd(ss.from) + "〜" + staffMd(ss.to) + "・4週間）"];
+  if (!ss.list.length) lines.push("まだデータがありません（媒体ごとのリンクから来た人が増えると出ます）");
+  ss.list.forEach(function (x) {
+    if (x.label === "未連携") { lines.push("・LINEとつながっていない注文：" + x.orders + "件（" + staffYen(x.revenue) + "）"); return; }
+    lines.push("・" + x.label + "：LINEに来た " + x.friends + "人／注文 " + x.orders + "件（" + x.customers + "人）／売上 " + staffYen(x.revenue) +
+      "／客単価 " + staffYen(x.avg) + "／リピート " + x.repeatRate + "%／優先権 " + x.priorityRate + "%");
+  });
+  if (ss.referrers.length) lines.push("👫 紹介してくれた人：" + ss.referrers.map(function (r) { return r.name + "さん " + r.count + "人"; }).join("、"));
+  return lines.join("\n");
+}
+
 /** 期間内の担当者行き（新しい順・最大30件）*/
 function recentEscalations(from, to) {
   var sh = escalationSheet(), last = sh.getLastRow();
@@ -175,10 +250,16 @@ function staffAsk(role, rules, input) {
 }
 
 /** 📊 分析係 */
-function analystReport(stats) {
+function analystReport(stats, src) {
   return staffAsk("分析係",
-    "【やること】数字を見て、「✅ 良かったこと」を1〜2個、「⚠️ 気になること」を1〜2個、それぞれ1行で書きます。全体で300文字以内。",
-    formatStats(stats));
+    "【やること】数字を見て、次の4つを書きます。全体で500文字以内。\n" +
+    "1.「✅ 良かったこと」1〜2個（各1行）\n" +
+    "2.「⚠️ 気になること」1〜2個（各1行）\n" +
+    "3.「🎯 単価が高いお客さんの特徴」2〜3行：【来た場所ごとの成績】と【注文の一覧】から、どの来た場所・メニュー・曜日・時間帯・初回かリピートか・優先権の有無の組み合わせで単価が高いかを書く\n" +
+    "4.「📣 力を入れるとよい媒体」1行と、その理由\n" +
+    "注文が5件より少ない来た場所は「まだ判断できない」と書きます。年齢・学年・性別などは推測しません。人によって料金を変える提案はしません。",
+    formatStats(stats) + (src ? "\n\n【来た場所ごとの成績】\n" + formatSourceStats(src) +
+      "\n\n【注文の一覧（来た場所,金額,メニュー,曜日,時間帯,初回/リピート,優先権）】\n" + (src.rows.length ? src.rows.join("\n") : "（なし）") : ""));
 }
 
 /** 📚 改善係 */
@@ -222,18 +303,20 @@ function managerReport(stats, analyst, improver, promoter) {
 function weeklyMeeting() {
   var now = new Date();
   var stats = weeklyStats(now);
+  var src = null;
+  try { src = sourceStats(now); } catch (e) { Logger.log("来た場所の集計エラー: " + e); }
   var esc = recentEscalations(stats.from, now);
   var safe = function (fn) {
     try { return fn(); } catch (e) { Logger.log("AIスタッフのエラー: " + e); return "（AIが作れませんでした。CLAUDE_API_KEY や、実行数のログを確認してください）"; }
   };
-  var analyst = safe(function () { return analystReport(stats); });
+  var analyst = safe(function () { return analystReport(stats, src); });
   var improver = safe(function () { return improverReport(esc); });
   var promoter = safe(function () { return promoterReport(stats); });
   var manager = safe(function () { return managerReport(stats, analyst, improver, promoter); });
 
   var parts = [
     "🧑‍💼 今週の朝礼（AI店長より）\n\n" + formatStats(stats) + "\n\n" + manager,
-    "📊 分析係より\n" + analyst,
+    "📊 分析係より\n" + (src ? formatSourceStats(src) + "\n\n" : "") + analyst,
     "📚 改善係より\n" + improver + "\n\n※マニュアルを変えるときは、内容を確認してから Manual.gs に足してください",
     "📣 広報係より\n" + promoter + "\n\n※投稿・送信する前に、内容を確認してください"
   ];

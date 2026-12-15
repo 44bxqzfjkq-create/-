@@ -29,6 +29,8 @@ var BOT = {
   HOLD_REPLY: "⏳ お待たせしています\n担当者が確認中です🙏\n順番にご連絡しますので\nもう少しお待ちください",
   HOLD_SILENT_MINUTES: 30, // 担当者待ちのお客さんが、この時間あいだを空けて送ってきたときだけ「確認中です」を送る
   REVIEW_THANKS: "⭐ 感想ありがとう\nございます！\n\nとても励みになります😊\nまたいつでも\nお待ちしております",
+  SOURCE_WELCOME: "👋 ありがとうございます！\n\n📱 下のメニューから\nご注文・ご相談が\nできます😊",
+  SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
   LINE_WIDTH: 14,           // スマホの吹き出し1行に収める幅（全角で14文字ぶん）
   AI_LIMIT_USER: 30,        // 1人あたり、1時間にAIを使える回数
@@ -108,12 +110,11 @@ function wrapForPhone(text, max) {
  * （公式LINEの友だち追加リンク付き。そのまま友だちに転送できます）
  */
 function thanksPromo(userId) {
-  var id = String(prop("LINE_BASIC_ID") || "").trim();
-  if (id && id.charAt(0) !== "@") id = "@" + id;
   if (userId) startWaitingReview(userId);
+  var share = userId ? referralUrl(userId) : friendAddUrl(); // 一人ひとり専用の紹介リンク（だれの紹介かがわかる）
   return "\n\n⭐ よければ感想を\n一言送ってください！\n（お名前は出さずに\n紹介させていただく\nことがあります）" +
     "\n\n🎮 また困ったときは\nいつでもご依頼ください\n\n👫 お友だちにも\nおすすめしてもらえると\nとてもうれしいです😊" +
-    (id ? "\n\n👇 シェア用のリンクです\nhttps://line.me/R/ti/p/" + encodeURIComponent(id) : "");
+    (share ? "\n\n👇 シェア用のリンクです\n" + share : "");
 }
 
 // ===================================================================
@@ -322,6 +323,22 @@ function lineReply(replyToken, text) {
   return res.getResponseCode() === 200;
 }
 
+/** 画像＋文章で返事する（料金表の画像など）*/
+function lineReplyWithImage(replyToken, imageUrl, text) {
+  BOT_STATE.replied = true;
+  if (BOT_DRY_RUN) { Logger.log("   ボット＞ [画像] " + imageUrl + " / " + text.replace(/\n/g, " / ")); return true; }
+  var res = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "post", contentType: "application/json",
+    headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
+    payload: JSON.stringify({ replyToken: replyToken, messages: [
+      { type: "image", originalContentUrl: imageUrl, previewImageUrl: imageUrl },
+      { type: "text", text: clip(text, 4900) }] }),
+    muteHttpExceptions: true
+  });
+  if (res.getResponseCode() !== 200) Logger.log("LINE返信エラー " + res.getResponseCode());
+  return res.getResponseCode() === 200;
+}
+
 function linePush(userId, text) {
   if (BOT_DRY_RUN) { Logger.log("   ボット(プッシュ)＞ " + text.replace(/\n/g, " / ")); return true; }
   var token = prop("LINE_TOKEN");
@@ -392,6 +409,7 @@ function lineSheet() {
       .setFontWeight("bold").setBackground("#f1f3f4");
     sh.setFrozenRows(1);
     sh.hideColumns(6);
+    ensureSourceCols(sh);
     var rule = SpreadsheetApp.newDataValidation().requireValueInList(LINE_STATUSES, true).build();
     sh.getRange(2, 4, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(rule);
   }
@@ -537,6 +555,21 @@ function handleTextMessage(userId, replyToken, rawText) {
   var rec = getLineRecord(userId);
   if (rec.status === "無視") return; // 嫌がらせなどで「無視」にした人には、何もしない
   var name = getDisplayName(userId);
+
+  // 0. 「TikTokを見て来ました！👋」など、媒体ごとのリンクから来たあいさつ → 来た場所を記録（お客さんには見えない）
+  var src = detectSource(text);
+  if (src) {
+    recordSource(userId, name, src);
+    if (!src.rest) {
+      var welcome = BOT.SOURCE_WELCOME;
+      if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
+      lineReply(replyToken, welcome);
+      addHistory(userId, text, BOT.SOURCE_WELCOME);
+      return;
+    }
+    text = src.rest; rawText = src.rest; // あいさつのあとに質問が続いていたら、ふつうに答える
+  }
+
   var sheet = ordersSheet();
   var orders = ordersOfUser(sheet, userId);
 
@@ -558,7 +591,8 @@ function handleTextMessage(userId, replyToken, rawText) {
   // 4. 決まった返事
   var fixed = matchFixedReply(text);
   if (fixed) {
-    lineReply(replyToken, fixed);
+    var img = PRICE_IMAGE.KEYS.indexOf(normalizeText(text)) >= 0 ? priceImageUrl(userId) : "";
+    if (img) lineReplyWithImage(replyToken, img, fixed); else lineReply(replyToken, fixed);
     addHistory(userId, text, fixed);
     upsertLineRecord(userId, name, {});
     return;
@@ -1182,5 +1216,135 @@ function testDiscord() {
   });
   results.forEach(function (r, i) { Logger.log((r.ok ? "✅ " : "　 ") + DISCORD_CHANNELS[i].name + "（" + r.key + "）：" + (r.ok ? "届きました" : r.why)); });
   return results;
+}
+
+// ===================================================================
+// 来た場所（TikTok・インスタ・X・紹介）の記録 ← お客さんには見えない。集計は分析係が毎週やる
+// ===================================================================
+// 使い方：関数 sourceLinks を ▷実行 → 実行ログに出る媒体ごとのリンクを、TikTokやインスタのプロフィール・投稿に貼る
+//   リンクを押すと「TikTokを見て来ました！👋」が入った状態でLINEが開き、送ってもらうと、来た場所が記録される
+//   記録は最初の1回だけ（あとから別のリンクで来ても変わらない）
+var SOURCE = {
+  LIST: [
+    { label: "TikTok", text: "TikTokを見て来ました！👋" },
+    { label: "インスタ", text: "インスタを見て来ました！👋" },
+    { label: "X", text: "Xを見て来ました！👋" }
+  ],
+  REF_LABEL: "紹介",
+  REF_TEXT: "友だちの紹介で来ました！👋",
+  CODE_CHARS: "ABCDEFGHJKMNPQRSTUVWXYZ23456789", // 見まちがえやすい O/0・I/1/L は使わない
+  CODE_LEN: 5,
+  COL: 7 // LINE記録シートの7列目から：来た場所・紹介者ID・来た日
+};
+
+function lineBasicId() {
+  var id = String(prop("LINE_BASIC_ID") || "").trim();
+  if (id && id.charAt(0) !== "@") id = "@" + id;
+  return id;
+}
+function friendAddUrl() { var id = lineBasicId(); return id ? "https://line.me/R/ti/p/" + encodeURIComponent(id) : ""; }
+
+/** LINE記録シートに「来た場所」などの列がなければ足す（前からあるシートにも使える）*/
+function ensureSourceCols(sh) {
+  var h = sh.getRange(1, SOURCE.COL, 1, 3).getValues()[0];
+  if (String(h[0]) === "来た場所") return;
+  sh.getRange(1, SOURCE.COL, 1, 3).setValues([["来た場所", "紹介者ID", "来た日"]]).setFontWeight("bold").setBackground("#f1f3f4");
+  try { sh.hideColumns(SOURCE.COL + 1); } catch (e) {}
+}
+
+/** あいさつ文から来た場所を見分ける（見分けたら { label, ref, rest }。ちがえば null）*/
+function sourceCore(t) { return normalizeText(t).replace(/[!！👋\s]+$/u, ""); }
+function detectSource(text) {
+  var t = normalizeText(text);
+  for (var i = 0; i < SOURCE.LIST.length; i++) {
+    var core = sourceCore(SOURCE.LIST[i].text);
+    if (t.indexOf(core) === 0) return { label: SOURCE.LIST[i].label, ref: "", rest: t.slice(core.length).replace(/^[!！👋\s]+/u, "").trim() };
+  }
+  var refCore = sourceCore(SOURCE.REF_TEXT);
+  if (t.indexOf(refCore) === 0) {
+    var after = t.slice(refCore.length);
+    var m = /^[!！👋\s]*[(（]紹介コード[:：]\s*([A-Za-z0-9]{4,8})[)）]/u.exec(after);
+    return { label: SOURCE.REF_LABEL, ref: m ? m[1].toUpperCase() : "", rest: (m ? after.slice(m[0].length) : after).replace(/^[!！👋\s]+/u, "").trim() };
+  }
+  return null;
+}
+
+/** 来た場所を記録する（まだ記録がない人だけ。紹介コードから紹介者を見つける）*/
+function recordSource(userId, name, src) {
+  upsertLineRecord(userId, name, {});
+  lockRun(function () {
+    var sh = lineSheet();
+    ensureSourceCols(sh);
+    var row = findLineRow(sh, userId);
+    if (!row || String(sh.getRange(row, SOURCE.COL).getValue())) return; // もう記録がある
+    var referrer = src.ref ? (PropertiesService.getDocumentProperties().getProperty("refcode_" + src.ref) || "") : "";
+    if (referrer === userId) referrer = ""; // 自分で自分を紹介はできない
+    sh.getRange(row, SOURCE.COL, 1, 3).setValues([[src.label, referrer, new Date()]]);
+  });
+}
+
+/** その人専用の紹介コード（なければ作る）*/
+function referralCode(userId) {
+  var store = PropertiesService.getDocumentProperties();
+  var code = store.getProperty("myref_" + userId);
+  if (code) return code;
+  for (var tries = 0; tries < 20; tries++) {
+    code = "";
+    for (var i = 0; i < SOURCE.CODE_LEN; i++) code += SOURCE.CODE_CHARS.charAt(Math.floor(Math.random() * SOURCE.CODE_CHARS.length));
+    if (!store.getProperty("refcode_" + code)) break;
+  }
+  store.setProperty("refcode_" + code, userId);
+  store.setProperty("myref_" + userId, code);
+  return code;
+}
+function referralUrl(userId) {
+  var id = lineBasicId();
+  return id ? buildLineUrl(id, SOURCE.REF_TEXT + "（紹介コード：" + referralCode(userId) + "）") : "";
+}
+
+/** 媒体ごとのリンクを実行ログに出す（TikTok・インスタのプロフィールや投稿に貼る用）*/
+function sourceLinks() {
+  var id = lineBasicId();
+  if (!id) { Logger.log("★ スクリプト プロパティに LINE_BASIC_ID がありません。"); return {}; }
+  var out = {};
+  SOURCE.LIST.forEach(function (s) {
+    out[s.label] = buildLineUrl(id, s.text);
+    Logger.log("📌 " + s.label + "用のリンク（プロフィールや投稿に貼る）\n" + out[s.label]);
+  });
+  return out;
+}
+
+/** 来た場所の一覧（userId → { label, referrer }）*/
+function sourceMap() {
+  var sh = lineSheet(), last = sh.getLastRow(), map = {};
+  if (last < 2) return map;
+  sh.getRange(2, 1, last - 1, SOURCE.COL + 1).getValues().forEach(function (r) {
+    var u = String(r[5] || "");
+    if (u) map[u] = { label: String(r[SOURCE.COL - 1] || ""), referrer: String(r[SOURCE.COL] || ""), name: String(r[1] || "") };
+  });
+  return map;
+}
+
+// ===================================================================
+// 料金表の画像（「料金」と送られたら、画像＋文章で返す）
+// ===================================================================
+// 画像のURL（https で始まる、JPEGかPNG・10MBまで）を、スクリプト プロパティ PRICE_IMAGE_URL に入れる
+// 来た場所ごとに画像を変えたいときは PRICE_IMAGE_TIKTOK・PRICE_IMAGE_INSTA・PRICE_IMAGE_X に入れる（入れていない媒体は PRICE_IMAGE_URL）
+var PRICE_IMAGE = {
+  KEYS: ["料金"],
+  DEFAULT_URL: "",
+  BY_SOURCE: { "TikTok": "PRICE_IMAGE_TIKTOK", "インスタ": "PRICE_IMAGE_INSTA", "X": "PRICE_IMAGE_X" }
+};
+function priceImageUrl(userId) {
+  var url = "";
+  if (userId) {
+    var rec = getLineRecord(userId);
+    if (rec.row) {
+      var label = String(lineSheet().getRange(rec.row, SOURCE.COL).getValue() || "");
+      if (PRICE_IMAGE.BY_SOURCE[label]) url = prop(PRICE_IMAGE.BY_SOURCE[label]);
+    }
+  }
+  url = url || prop("PRICE_IMAGE_URL") || PRICE_IMAGE.DEFAULT_URL;
+  return /^https:\/\//.test(url) ? url : "";
 }
 

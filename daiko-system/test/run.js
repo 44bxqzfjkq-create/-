@@ -27,7 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
-  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0 };
+  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0, profileFail: false };
 
   function colToIdx(c) { return c - 1; }
   function makeSheet(name) {
@@ -115,7 +115,7 @@ function makeEnv(props, opts) {
         opts = opts || {};
         const body = typeof opts.payload === "string" && /json/.test(opts.contentType || "") ? JSON.parse(opts.payload) : (typeof opts.payload === "string" ? (() => { try { return JSON.parse(opts.payload); } catch (e) { return opts.payload; } })() : null);
         fetchLog.push({ url, method: opts.method || "get", body, headers: opts.headers || {} });
-        if (url.indexOf("api.line.me/v2/bot/message") >= 0 && body) body.messages.forEach(m => ALL_LINE_TEXTS.push(m.text));
+        if (url.indexOf("api.line.me/v2/bot/message") >= 0 && body) body.messages.forEach(m => { if (m.text) ALL_LINE_TEXTS.push(m.text); });
         const res = (code, text) => ({ getResponseCode: () => code, getContentText: () => text, getBlob: () => ({ getBytes: () => [1, 2, 3] }) });
         if (url.indexOf("raw.githubusercontent.com") >= 0 || url.indexOf("img.test") >= 0) return res(lineQuota.imageFail || 200, "IMG");
         if (/\/v2\/bot\/richmenu$/.test(url)) { const id = "rm-" + (lineQuota.richmenus.length + 1); lineQuota.richmenus.push({ richMenuId: id, name: body.name }); return res(200, JSON.stringify({ richMenuId: id })); }
@@ -129,7 +129,7 @@ function makeEnv(props, opts) {
           if (next.raw) return res(200, JSON.stringify(next.raw));
           return res(200, JSON.stringify({ content: [{ type: "text", text: next.text }] }));
         }
-        if (url.indexOf("/profile/") >= 0) return res(200, JSON.stringify({ displayName: "花子" }));
+        if (url.indexOf("/profile/") >= 0) return lineQuota.profileFail ? res(404, "{}") : res(200, JSON.stringify({ displayName: "花子" }));
         if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
         if (/\/message\/quota\/consumption$/.test(url)) return res(200, JSON.stringify({ totalUsage: lineQuota.used }));
         if (/\/message\/push$/.test(url) && lineQuota.pushRejectToken && (opts.headers || {}).Authorization === "Bearer " + lineQuota.pushRejectToken) return res(400, '{"message":"Failed to send messages"}');
@@ -437,7 +437,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     handle("U1", "ありがとうございました！");
     assert.strictEqual(env.run("normStatus")(sheet().getRange(2, 10).getValue()), "完了");
     assert.ok(lastReply().indexOf("完了です") >= 0);
-    assert.ok(lastReply().indexOf("おすすめ") >= 0 && lastReply().indexOf("https://line.me/R/ti/p/%40abc123") >= 0, "お礼・紹介のお願い・友だち追加リンクがない: " + lastReply());
+    assert.ok(lastReply().indexOf("おすすめ") >= 0 && lastReply().indexOf("https://line.me/R/oaMessage/@abc123/?" + encodeURIComponent("友だちの紹介で来ました！👋（紹介コード：")) >= 0, "お礼・紹介のお願い・紹介リンクがない: " + lastReply());
     assert.strictEqual(aiCalls(env).length, n, "ルールで察知できる場合はAIを使わない");
     assert.strictEqual(discordCalls(env).filter(c => c.method === "delete").length, before + 1);
   });
@@ -1312,6 +1312,135 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
   assert.ok(sent.some(c => c.body.content.indexOf("AI店長") >= 0));
   assert.ok(!env.fetchLog.some(c => c.url.indexOf("example.com") >= 0), "Discord以外のURLに送った");
 });
+
+// ---------------- 5g. 来た場所（TikTok・インスタ・X・紹介）の記録と集計 ----------------
+{
+  const uid = (n) => "U" + String(n).padStart(32, "0");
+  const mk = () => { const env = makeEnv(Object.assign({}, BASE_PROPS, { LINE_BASIC_ID: "@073vyqri" })); env.run("setup")(); return env; };
+  const handle = (env, u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  const lastReply = (env) => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages[0].text : ""; };
+  const srcOf = (env, u) => { const sh = env.sheets["LINE記録"]; const row = env.run("findLineRow")(sh, u); return row ? [7, 8, 9].map(c => String(sh.getRange(row, c).getValue())) : null; };
+
+  test("来た場所：あいさつ文を見分ける（絵文字なし・全角半角のちがい・続きの質問もOK）", () => {
+    const env = mk(), d = env.run("detectSource");
+    assert.strictEqual(d("TikTokを見て来ました！👋").label, "TikTok");
+    assert.strictEqual(d("TikTokを見て来ました").rest, "");
+    assert.strictEqual(d("ＴｉｋＴｏｋを見て来ました!").label, "TikTok");
+    assert.strictEqual(d("インスタを見て来ました！👋 料金を教えて").rest, "料金を教えて");
+    assert.strictEqual(d("Xを見て来ました！👋").label, "X");
+    const r = d("友だちの紹介で来ました！👋（紹介コード：ab3cd）");
+    assert.strictEqual(r.label, "紹介"); assert.strictEqual(r.ref, "AB3CD"); assert.strictEqual(r.rest, "");
+    assert.strictEqual(d("友だちの紹介で来ました").ref, "");
+    ["料金", "TikTokで見たんですけど", "こんにちは TikTokを見て来ました"].forEach(x => assert.strictEqual(d(x), null, x));
+  });
+  test("来た場所：TikTokのリンクから来た人を記録し、AIを使わずにあいさつを返す／あとから別のリンクで来ても変わらない", () => {
+    const env = mk();
+    handle(env, uid(1), "TikTokを見て来ました！👋");
+    assert.ok(lastReply(env).indexOf("ありがとうございます") >= 0, lastReply(env));
+    assert.ok(lastReply(env).indexOf("友だち追加") < 0, "友だちなのに友だち追加をすすめた");
+    assert.strictEqual(aiCalls(env).length, 0);
+    const s1 = srcOf(env, uid(1));
+    assert.strictEqual(s1[0], "TikTok"); assert.ok(env.run("toDate")(env.sheets["LINE記録"].getRange(env.run("findLineRow")(env.sheets["LINE記録"], uid(1)), 9).getValue()), s1[2]);
+    handle(env, uid(1), "インスタを見て来ました！👋");
+    assert.strictEqual(srcOf(env, uid(1))[0], "TikTok", "あとから来た場所が変わった");
+    assert.strictEqual(env.sheets["LINE記録"].getRange(1, 7).getValue(), "来た場所");
+    // あいさつのあとの質問には、ふつうに答える
+    handle(env, uid(2), "Xを見て来ました！👋 料金");
+    assert.strictEqual(srcOf(env, uid(2))[0], "X");
+    assert.ok(lastReply(env).indexOf("料金表") >= 0, lastReply(env));
+  });
+  test("来た場所：まだ友だちでない人には、友だち追加のリンクも返す", () => {
+    const env = mk(); env.lineQuota.profileFail = true;
+    handle(env, uid(3), "インスタを見て来ました！👋");
+    assert.ok(lastReply(env).indexOf("https://line.me/R/ti/p/%40073vyqri") >= 0, lastReply(env));
+  });
+  test("紹介：一人ひとり専用の紹介リンクで来た人は、紹介した人がわかる（自分の紹介・でたらめなコードは紹介者なし）", () => {
+    const env = mk();
+    const promo = env.run("thanksPromo")(uid(10));
+    const code = env.run("referralCode")(uid(10));
+    assert.ok(/^[A-HJKMNP-Z2-9]{5}$/.test(code), code);
+    assert.strictEqual(env.run("referralCode")(uid(10)), code, "同じ人なのにコードが変わった");
+    assert.ok(promo.indexOf("https://line.me/R/oaMessage/@073vyqri/?" + encodeURIComponent("友だちの紹介で来ました！👋（紹介コード：" + code + "）")) >= 0, promo);
+    handle(env, uid(11), "友だちの紹介で来ました！👋（紹介コード：" + code + "）");
+    assert.deepStrictEqual(srcOf(env, uid(11)).slice(0, 2), ["紹介", uid(10)]);
+    handle(env, uid(10), "友だちの紹介で来ました！👋（紹介コード：" + code + "）");
+    assert.deepStrictEqual(srcOf(env, uid(10)).slice(0, 2), ["紹介", ""], "自分で自分を紹介できてしまう");
+    handle(env, uid(12), "友だちの紹介で来ました！👋（紹介コード：ZZZZZ）");
+    assert.deepStrictEqual(srcOf(env, uid(12)).slice(0, 2), ["紹介", ""]);
+    assert.notStrictEqual(env.run("referralCode")(uid(13)), code, "別の人に同じコード");
+  });
+  test("媒体ごとのリンク：sourceLinks で、TikTok・インスタ・X用のリンクが出る", () => {
+    const env = mk(); const l = env.run("sourceLinks")();
+    assert.strictEqual(l["TikTok"], "https://line.me/R/oaMessage/@073vyqri/?" + encodeURIComponent("TikTokを見て来ました！👋"));
+    assert.ok(l["インスタ"] && l["X"]);
+    // リンクの文を送ると、ちゃんと見分けられる
+    Object.keys(l).forEach(k => assert.strictEqual(env.run("detectSource")(decodeURIComponent(l[k].split("/?")[1])).label, k));
+  });
+  test("集計：来た場所ごとの人数・注文・売上・客単価・リピート・優先権（LINEとつながっていない注文も数える）", () => {
+    const env = mk();
+    handle(env, uid(21), "TikTokを見て来ました！👋");
+    handle(env, uid(22), "インスタを見て来ました！👋");
+    env.run("upsertLineRecord")(uid(23), "前からの客", {});
+    const sh = env.sheets["受付"], now = new Date();
+    const add = (menu, amount, u, minsAgo) => sh.appendRow([new Date(now.getTime() - minsAgo * 60000), "T-" + Math.random(), "客", menu, 1, amount, "c" + u, "", "", "完了", "", "", "", u]);
+    add("ツムレベルMAX 1体", 300, uid(21), 300);
+    add("コイン指定（5万〜2億）", 500, uid(21), 200);
+    add("プレミアムBOX完売, 依頼優先権", 1800, uid(22), 100);
+    add("BAN保証", 300, uid(23), 50);
+    add("ツムレベルMAX 1体", 300, "", 40);
+    add("ツムレベルMAX 1体", 300, uid(21), 60 * 24 * 40); // 4週間より前（数えない）
+    const ss = env.run("sourceStats")(now);
+    const by = {}; Array.from(ss.list).forEach(x => { by[x.label] = x; });
+    assert.strictEqual(by["TikTok"].friends, 1);
+    assert.strictEqual(by["TikTok"].orders, 2); assert.strictEqual(by["TikTok"].revenue, 800); assert.strictEqual(by["TikTok"].avg, 400);
+    assert.strictEqual(by["TikTok"].repeatRate, 100, "前にも頼んでいる人がリピートになっていない");
+    assert.strictEqual(by["インスタ"].avg, 1800); assert.strictEqual(by["インスタ"].priorityRate, 100);
+    assert.strictEqual(by["リンクなし"].orders, 1);
+    assert.strictEqual(by["未連携"].orders, 1);
+    assert.strictEqual(ss.rows.length, 5);
+    assert.ok(ss.rows.every(r => r.split(",").length === 7), JSON.stringify(ss.rows));
+    assert.ok(ss.rows.join("").indexOf("c" + uid(21)) < 0 && ss.rows.join("").indexOf(uid(21)) < 0, "AIに個人の情報を渡している");
+    const text = env.run("formatSourceStats")(ss);
+    assert.ok(text.indexOf("TikTok：LINEに来た 1人／注文 2件（1人）／売上 ¥800／客単価 ¥400") >= 0, text);
+    assert.ok(text.indexOf("LINEとつながっていない注文：1件") >= 0, text);
+  });
+  test("料金表の画像：PRICE_IMAGE_URL があれば「料金」に画像＋文章で返す／来た場所ごとの画像があればそちらを使う", () => {
+    const env = mk();
+    handle(env, uid(40), "料金");
+    assert.strictEqual(lineCalls(env, "reply").pop().body.messages.length, 1, "画像がないのに画像を送った");
+    env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_URL", "https://img.test/all.jpg");
+    env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_TIKTOK", "https://img.test/tiktok.jpg");
+    handle(env, uid(40), "料金");
+    let m = lineCalls(env, "reply").pop().body.messages;
+    assert.strictEqual(m[0].type, "image"); assert.strictEqual(m[0].originalContentUrl, "https://img.test/all.jpg");
+    assert.ok(m[1].text.indexOf("料金表") >= 0);
+    handle(env, uid(41), "TikTokを見て来ました！👋");
+    handle(env, uid(41), "料金");
+    m = lineCalls(env, "reply").pop().body.messages;
+    assert.strictEqual(m[0].originalContentUrl, "https://img.test/tiktok.jpg");
+    handle(env, uid(41), "流れ");
+    assert.strictEqual(lineCalls(env, "reply").pop().body.messages.length, 1, "料金以外にも画像を付けた");
+    env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_URL", "http://not-secure.test/a.jpg");
+    assert.strictEqual(env.run("priceImageUrl")(uid(40)), "", "https でない画像を使った");
+  });
+  test("集計：紹介してくれた人のランキング／朝礼の分析係に、来た場所の成績と注文の一覧が渡る", () => {
+    const env = mk();
+    env.run("upsertLineRecord")(uid(30), "紹介マン", {});
+    const code = env.run("referralCode")(uid(30));
+    [31, 32].forEach(n => handle(env, uid(n), "友だちの紹介で来ました！👋（紹介コード：" + code + "）"));
+    const ss = env.run("sourceStats")(new Date());
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(ss.referrers)), [{ name: "紹介マン", count: 2 }]);
+    ["分析", "改善", "広報", "やること"].forEach(x => env.aiQueue.push({ text: x }));
+    env.run("notifyStaff")("花子", [], "質問", "テスト");
+    const d = discordCalls(env).length;
+    env.run("weeklyMeeting")();
+    const analystIn = aiCalls(env)[0].body.messages[0].content;
+    assert.ok(analystIn.indexOf("【来た場所ごとの成績】") >= 0 && analystIn.indexOf("【注文の一覧") >= 0, analystIn);
+    assert.ok(aiCalls(env)[0].body.system[0].text.indexOf("人によって料金を変える提案はしません") >= 0);
+    const msgs = discordCalls(env).slice(d).map(c => c.body.content);
+    assert.ok(msgs[1].indexOf("🎯 来た場所ごとの成績") >= 0 && msgs[1].indexOf("紹介マンさん 2人") >= 0, msgs[1]);
+  });
+}
 
 // ---------------- 6. スマホでの見え方 ----------------
 test("ボットが送る文章は、どの行もスマホの吹き出しに収まる（全角14文字ぶんまで）", () => {
