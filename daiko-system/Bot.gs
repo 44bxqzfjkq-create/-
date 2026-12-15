@@ -323,6 +323,21 @@ function lineReply(replyToken, text) {
   return res.getResponseCode() === 200;
 }
 
+/** ボタン（クイックリプライ）付きで返事する。ボタンを押すと、その文がお客さんから送られる */
+function lineReplyQuick(replyToken, text, buttons) {
+  BOT_STATE.replied = true;
+  if (BOT_DRY_RUN) { Logger.log("   ボット＞ " + text.replace(/\n/g, " / ") + " [" + buttons.map(function (b) { return b.label; }).join(" | ") + "]"); return true; }
+  var res = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "post", contentType: "application/json",
+    headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
+    payload: JSON.stringify({ replyToken: replyToken, messages: [{ type: "text", text: text, quickReply: { items: buttons.map(function (b) {
+      return { type: "action", action: { type: "message", label: b.label, text: b.text } };
+    }) } }] }),
+    muteHttpExceptions: true
+  });
+  return res.getResponseCode() === 200;
+}
+
 /** 画像＋文章で返事する（料金表の画像など）*/
 function lineReplyWithImage(replyToken, imageUrl, text) {
   BOT_STATE.replied = true;
@@ -561,10 +576,11 @@ function handleTextMessage(userId, replyToken, rawText) {
   if (src) {
     recordSource(userId, name, src);
     if (!src.rest) {
-      var welcome = BOT.SOURCE_WELCOME;
+      var welcome = src.wantsPrice ? "👋 ありがとうございます！\n\n" + (matchFixedReply("料金") || BOT.SOURCE_WELCOME) : BOT.SOURCE_WELCOME;
       if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
-      lineReply(replyToken, welcome);
-      addHistory(userId, text, BOT.SOURCE_WELCOME);
+      var pimg = src.wantsPrice ? priceImageUrl(userId) : "";
+      if (pimg) lineReplyWithImage(replyToken, pimg, welcome); else lineReply(replyToken, welcome);
+      addHistory(userId, text, src.wantsPrice ? "（料金表を送りました）" : BOT.SOURCE_WELCOME);
       return;
     }
     text = src.rest; rawText = src.rest; // あいさつのあとに質問が続いていたら、ふつうに答える
@@ -847,7 +863,7 @@ function doPost(e) {
 function handleEvent(ev) {
   BOT_STATE.replied = false;
   try {
-    if (!ev || ev.type !== "message" || !ev.source || ev.source.type !== "user" || !ev.source.userId) return;
+    if (!ev || (ev.type !== "message" && ev.type !== "follow") || !ev.source || ev.source.type !== "user" || !ev.source.userId) return;
     var userId = ev.source.userId;
 
     // 同じ通知を2回処理しない
@@ -856,6 +872,13 @@ function handleEvent(ev) {
     if (dedupeKey !== "ev_") {
       if (cache.get(dedupeKey)) return;
       cache.put(dedupeKey, "1", 600);
+    }
+
+    // 友だち追加されたとき：まだ来た場所がわからない人にだけ「どこで知りましたか？」をボタンで聞く
+    if (ev.type === "follow") {
+      if (isTestMode() && userId !== normalizeText(prop("TEST_USER_ID"))) return;
+      askSourceOnFollow(userId, ev.replyToken);
+      return;
     }
 
     var isText = ev.message && ev.message.type === "text";
@@ -1225,10 +1248,21 @@ function testDiscord() {
 //   リンクを押すと「TikTokを見て来ました！👋」が入った状態でLINEが開き、送ってもらうと、来た場所が記録される
 //   記録は最初の1回だけ（あとから別のリンクで来ても変わらない）
 var SOURCE = {
+  // key：見分けに使う言葉／text：リンクに入れる文（「料金表を見たい」と書いておくと、送ってもらいやすい）
   LIST: [
+    { label: "TikTok", key: "TikTokを見て来ました", text: "TikTokを見て来ました！料金表を見たいです👋" },
+    { label: "インスタ", key: "インスタを見て来ました", text: "インスタを見て来ました！料金表を見たいです👋" },
+    { label: "X", key: "Xを見て来ました", text: "Xを見て来ました！料金表を見たいです👋" },
+    { label: "その他", key: "ほかの場所で知りました", text: "ほかの場所で知りました！👋", noLink: true }
+  ],
+  PRICE_ASK: "料金表を見たいです",
+  ASK_TEXT: "📍 どこでこのお店を\n知りましたか？\n\n下のボタンから\n教えてください😊",
+  ASK_BUTTONS: [
     { label: "TikTok", text: "TikTokを見て来ました！👋" },
     { label: "インスタ", text: "インスタを見て来ました！👋" },
-    { label: "X", text: "Xを見て来ました！👋" }
+    { label: "X", text: "Xを見て来ました！👋" },
+    { label: "友だちの紹介", text: "友だちの紹介で来ました！👋" },
+    { label: "その他", text: "ほかの場所で知りました！👋" }
   ],
   REF_LABEL: "紹介",
   REF_TEXT: "友だちの紹介で来ました！👋",
@@ -1257,8 +1291,12 @@ function sourceCore(t) { return normalizeText(t).replace(/[!！👋\s]+$/u, "");
 function detectSource(text) {
   var t = normalizeText(text);
   for (var i = 0; i < SOURCE.LIST.length; i++) {
-    var core = sourceCore(SOURCE.LIST[i].text);
-    if (t.indexOf(core) === 0) return { label: SOURCE.LIST[i].label, ref: "", rest: t.slice(core.length).replace(/^[!！👋\s]+/u, "").trim() };
+    var core = sourceCore(SOURCE.LIST[i].key);
+    if (t.indexOf(core) !== 0) continue;
+    var rest = t.slice(core.length).replace(/^[!！👋\s]+/u, "").trim();
+    var ask = sourceCore(SOURCE.PRICE_ASK), wantsPrice = rest.indexOf(ask) === 0;
+    if (wantsPrice) rest = rest.slice(ask.length).replace(/^[!！👋\s]+/u, "").trim();
+    return { label: SOURCE.LIST[i].label, ref: "", rest: rest, wantsPrice: wantsPrice };
   }
   var refCore = sourceCore(SOURCE.REF_TEXT);
   if (t.indexOf(refCore) === 0) {
@@ -1308,10 +1346,20 @@ function sourceLinks() {
   if (!id) { Logger.log("★ スクリプト プロパティに LINE_BASIC_ID がありません。"); return {}; }
   var out = {};
   SOURCE.LIST.forEach(function (s) {
+    if (s.noLink) return;
     out[s.label] = buildLineUrl(id, s.text);
     Logger.log("📌 " + s.label + "用のリンク（プロフィールや投稿に貼る）\n" + out[s.label]);
   });
   return out;
+}
+
+/** 友だち追加のとき、来た場所がまだわからない人にだけ聞く（あいさつメッセージのあとに届く）*/
+function askSourceOnFollow(userId, replyToken) {
+  if (!replyToken) return;
+  var rec = getLineRecord(userId);
+  if (rec.status === "無視") return;
+  if (rec.row && String(lineSheet().getRange(rec.row, SOURCE.COL).getValue())) return; // もうわかっている
+  lineReplyQuick(replyToken, SOURCE.ASK_TEXT, SOURCE.ASK_BUTTONS);
 }
 
 /** 来た場所の一覧（userId → { label, referrer }）*/

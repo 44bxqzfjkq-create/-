@@ -178,7 +178,7 @@ function sourceStats(now) {
         h < 5 ? "深夜" : h < 11 ? "朝" : h < 17 ? "昼" : "夜", repeat ? "リピート" : "初回", pri ? "優先あり" : "優先なし"].join(","));
     });
   }
-  var order = ["TikTok", "インスタ", "X", "紹介", "リンクなし", "未連携"];
+  var order = ["TikTok", "インスタ", "X", "紹介", "その他", "リンクなし", "未連携"];
   var list = Object.keys(groups).map(function (k) {
     var x = groups[k], c = Object.keys(x.customers).length;
     return { label: k, friends: x.friends, orders: x.orders, revenue: x.revenue, customers: c,

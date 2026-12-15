@@ -1349,6 +1349,48 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.strictEqual(srcOf(env, uid(2))[0], "X");
     assert.ok(lastReply(env).indexOf("料金表") >= 0, lastReply(env));
   });
+  test("来た場所：リンクの文（料金表を見たいです）を送ると、記録して料金表を返す（画像があれば画像も）／前の文でも見分ける", () => {
+    const env = mk();
+    handle(env, uid(50), "TikTokを見て来ました！料金表を見たいです👋");
+    assert.strictEqual(srcOf(env, uid(50))[0], "TikTok");
+    assert.ok(lastReply(env).indexOf("ありがとうございます") >= 0 && lastReply(env).indexOf("料金表") >= 0, lastReply(env));
+    assert.strictEqual(aiCalls(env).length, 0);
+    env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_URL", "https://img.test/p.jpg");
+    handle(env, uid(51), "インスタを見て来ました！料金表を見たいです👋");
+    const m = lineCalls(env, "reply").pop().body.messages;
+    assert.strictEqual(m[0].type, "image"); assert.ok(m[1].text.indexOf("料金表") >= 0);
+    assert.strictEqual(srcOf(env, uid(51))[0], "インスタ");
+    handle(env, uid(52), "Xを見て来ました！👋"); // ボタンや前のリンクの文
+    assert.strictEqual(srcOf(env, uid(52))[0], "X");
+    assert.ok(lastReply(env).indexOf("下のメニューから") >= 0, lastReply(env));
+  });
+  test("友だち追加のとき：来た場所がわからない人にだけ、ボタンで「どこで知りましたか？」と聞く", () => {
+    const env = mk();
+    const follow = (u, id) => env.run("doPost")({ parameter: { key: "secretkey" }, postData: { contents: JSON.stringify({ events: [
+      { type: "follow", replyToken: "rf-" + id, webhookEventId: "f" + id, source: { type: "user", userId: u } }] }) } });
+    follow(uid(60), 1);
+    const q = lineCalls(env, "reply").pop().body.messages[0];
+    assert.ok(q.text.indexOf("どこで") >= 0);
+    const items = q.quickReply.items.map(i => i.action);
+    assert.deepStrictEqual(items.map(a => a.label), ["TikTok", "インスタ", "X", "友だちの紹介", "その他"]);
+    items.forEach(a => assert.ok(a.label.length <= 20));
+    // ボタンを押す（＝その文が送られる）と、記録される
+    handle(env, uid(60), items[4].text);
+    assert.strictEqual(srcOf(env, uid(60))[0], "その他");
+    handle(env, uid(61), items[3].text);
+    assert.strictEqual(srcOf(env, uid(61))[0], "紹介");
+    // もう来た場所がわかっている人・無視の人には聞かない
+    const n = lineCalls(env, "reply").length;
+    follow(uid(60), 2);
+    env.run("upsertLineRecord")(uid(62), "", { status: "無視" }); follow(uid(62), 3);
+    assert.strictEqual(lineCalls(env, "reply").length, n);
+    // テストモード中は、テストの人以外には聞かない
+    const e2 = makeEnv(Object.assign({}, BASE_PROPS, { TEST_MODE: "on", TEST_USER_ID: uid(70) })); e2.run("setup")();
+    const f2 = (u, id) => e2.run("doPost")({ parameter: { key: "secretkey" }, postData: { contents: JSON.stringify({ events: [
+      { type: "follow", replyToken: "r" + id, webhookEventId: "g" + id, source: { type: "user", userId: u } }] }) } });
+    f2(uid(71), 1); assert.strictEqual(lineCalls(e2, "reply").length, 0);
+    f2(uid(70), 2); assert.strictEqual(lineCalls(e2, "reply").length, 1);
+  });
   test("来た場所：まだ友だちでない人には、友だち追加のリンクも返す", () => {
     const env = mk(); env.lineQuota.profileFail = true;
     handle(env, uid(3), "インスタを見て来ました！👋");
@@ -1371,8 +1413,9 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
   });
   test("媒体ごとのリンク：sourceLinks で、TikTok・インスタ・X用のリンクが出る", () => {
     const env = mk(); const l = env.run("sourceLinks")();
-    assert.strictEqual(l["TikTok"], "https://line.me/R/oaMessage/@073vyqri/?" + encodeURIComponent("TikTokを見て来ました！👋"));
+    assert.strictEqual(l["TikTok"], "https://line.me/R/oaMessage/@073vyqri/?" + encodeURIComponent("TikTokを見て来ました！料金表を見たいです👋"));
     assert.ok(l["インスタ"] && l["X"]);
+    assert.ok(!("その他" in l), "その他のリンクは要らない");
     // リンクの文を送ると、ちゃんと見分けられる
     Object.keys(l).forEach(k => assert.strictEqual(env.run("detectSource")(decodeURIComponent(l[k].split("/?")[1])).label, k));
   });
