@@ -130,6 +130,7 @@ function doGet(e) {
       .addMetaTag("viewport", "width=device-width, initial-scale=1")
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
+  if (page === "claim") return claimPage(e.parameter.t); // Discordの「💬 今から対応する」
   if (page === "fix") { // お客さん：アカウントの入力し直し
     var f = HtmlService.createTemplateFromFile("fix");
     f.no = String(e.parameter.no || "");
@@ -792,10 +793,11 @@ function setup() {
 
   ScriptApp.getProjectTriggers().forEach(function (t) {
     var fn = t.getHandlerFunction();
-    if (fn === "onStatusEdit" || fn === "remindUnhandled" || fn === "dailySummary" || fn === "weeklyMeeting" || fn === "monthlyTsumSchedule") ScriptApp.deleteTrigger(t);
+    if (fn === "onStatusEdit" || fn === "remindUnhandled" || fn === "dailySummary" || fn === "weeklyMeeting" || fn === "monthlyTsumSchedule" || fn === "sendDueStaffNotices") ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger("onStatusEdit").forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger("remindUnhandled").timeBased().everyMinutes(30).create();
+  ScriptApp.newTrigger("sendDueStaffNotices").timeBased().everyMinutes(5).create();
   ScriptApp.newTrigger("dailySummary").timeBased().everyDays(1).atHour(9).inTimezone(CONFIG.TIMEZONE).create();
   ScriptApp.newTrigger("weeklyMeeting").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(9).inTimezone(CONFIG.TIMEZONE).create();
   ScriptApp.newTrigger("monthlyTsumSchedule").timeBased().onMonthDay(1).atHour(8).inTimezone(CONFIG.TIMEZONE).create();

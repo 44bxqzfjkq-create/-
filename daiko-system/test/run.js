@@ -71,7 +71,7 @@ function makeEnv(props, opts) {
         setProperty: (k, v) => { props[k] = String(v); },
         setProperties: (o) => { Object.keys(o).forEach((k) => { props[k] = String(o[k]); }); },
         deleteProperty: (k) => { delete props[k]; } }),
-      getDocumentProperties: () => ({ getProperty: (k) => (k in docStore ? docStore[k] : null), setProperty: (k, v) => { docStore[k] = v; }, deleteProperty: (k) => { delete docStore[k]; }, deleteAllProperties: () => { Object.keys(docStore).forEach(k => delete docStore[k]); } })
+      getDocumentProperties: () => ({ getProperty: (k) => (k in docStore ? docStore[k] : null), setProperty: (k, v) => { docStore[k] = v; }, deleteProperty: (k) => { delete docStore[k]; }, getProperties: () => Object.assign({}, docStore), deleteAllProperties: () => { Object.keys(docStore).forEach(k => delete docStore[k]); } })
     },
     CacheService: { getScriptCache: () => ({
       get: (k) => (k in cacheStore ? cacheStore[k] : null),
@@ -592,11 +592,11 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(!/sk-ant-/.test(src), "APIキーが書かれている");
     assert.ok(!/Bearer [A-Za-z0-9+\/=_-]{20,}/.test(src), "LINEトークンが書かれている");
   });
-  test("マニュアルにないこと（AIが need_staff）→「担当者から連絡します」＋Discord通知＋記録", () => {
+  test("マニュアルにないこと（AIが need_staff）→ すぐには「担当者」と言わず受け止める＋Discord通知＋記録", () => {
     const n = discordCalls(env).length;
-    ai({ reply: "確認します。", need_staff: true, summary: "返金希望" });
+    ai({ reply: "ご不便をおかけしてすみません🙏\n担当者から連絡します。", need_staff: true, summary: "返金希望" });
     handle("U7", "返金してください");
-    assert.ok(lastReply().indexOf("担当者から連絡します") >= 0);
+    assert.ok(lastReply().indexOf("すみません") >= 0 && lastReply().indexOf("担当者") < 0, lastReply());
     assert.ok(discordCalls(env).length > n);
     const row = env.sheets["LINE記録"].getRange(2, 1, env.sheets["LINE記録"].getLastRow() - 1, 6).getValues().find(r => r[5] === "U7");
     assert.strictEqual(row[3], "担当者待ち"); assert.strictEqual(row[2], "返金希望");
@@ -605,13 +605,13 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const n = discordCalls(env).length;
     env.aiQueue.push({ error: 529 });
     handle("U6", "納期はいつですか");
-    assert.ok(lastReply().indexOf("担当者から連絡します") >= 0);
+    assert.ok(lastReply().indexOf("確認しますね") >= 0, lastReply());
     assert.ok(discordCalls(env).length > n);
   });
   test("AIがJSON以外を返しても、そのまま送らず担当者に回す", () => {
     env.aiQueue.push({ text: "どうぞご自由に（JSONではない文章）" });
     handle("U5", "どうなってますか");
-    assert.ok(lastReply().indexOf("担当者から連絡します") >= 0);
+    assert.ok(lastReply().indexOf("確認しますね") >= 0, lastReply());
     assert.ok(lastReply().indexOf("ご自由に") < 0);
   });
   test("AIが長い1行で返事しても、お客さんには改行し直して届く", () => {
@@ -1484,7 +1484,7 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.ok(lastReply(env).indexOf("ご予算を教えて") >= 0, lastReply(env));
     // 予算の中でできるメニューがない → 担当者に回す
     handle(env, uid(82), "100円しかないです");
-    assert.ok(lastReply(env).indexOf("担当者に確認") >= 0, lastReply(env));
+    assert.ok(lastReply(env).indexOf("確認しますね") >= 0, lastReply(env));
     assert.strictEqual(env.run("getLineRecord")(uid(82)).status, "担当者待ち");
   });
   test("集計：料金表を見たのに7日以内に注文しなかった人の割合（来た場所ごと）", () => {
@@ -1524,6 +1524,73 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.ok(aiCalls(env)[0].body.system[0].text.indexOf("人によって料金を変える提案はしません") >= 0);
     const msgs = discordCalls(env).slice(d).map(c => c.body.content);
     assert.ok(msgs[1].indexOf("🎯 来た場所ごとの成績") >= 0 && msgs[1].indexOf("紹介マンさん 2人") >= 0, msgs[1]);
+  });
+}
+
+// ---------------- 5h. 担当者行き：30分あなたが来なければ「担当者から連絡します」 ----------------
+{
+  const mk = () => { const env = makeEnv(Object.assign({}, BASE_PROPS)); env.run("setup")(); return env; };
+  const handle = (env, u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  const escalate = (env, u) => { env.aiQueue.push({ text: JSON.stringify({ reply: "すみません🙏", need_staff: true, summary: "返金" }) }); handle(env, u, "返金してほしい"); };
+  const pushesTo = (env, u) => lineCalls(env, "push").filter(c => c.body.to === u);
+  const age = (env, u, mins) => { const p = JSON.parse(env.docStore["staffdue_" + u]); p.due = Date.now() - mins * 60000; env.docStore["staffdue_" + u] = JSON.stringify(p); };
+
+  test("担当者行き：30分あなたが来なければ、お客さんに「担当者から連絡します」を1回だけ送り、あなたにも知らせる", () => {
+    const env = mk();
+    assert.ok(env.triggers.indexOf("sendDueStaffNotices") >= 0, "5分ごとのトリガーがない");
+    escalate(env, "UA");
+    const note = discordCalls(env).pop().body.content;
+    const m = /<(https:\/\/\S+page=claim&t=([A-Z0-9]+))>/.exec(note);
+    assert.ok(m, "Discordに「今から対応する」のリンクがない: " + note);
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 0, "30分たっていないのに送った");
+    age(env, "UA", 1);
+    const d = discordCalls(env).length;
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 1);
+    assert.ok(pushesTo(env, "UA")[0].body.messages[0].text.indexOf("担当者から連絡します") >= 0);
+    assert.ok(discordCalls(env).slice(d).some(c => c.body.content.indexOf("分たったので") >= 0));
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 0, "2回送った");
+    assert.strictEqual(env.run("claimStaffNotice")(m[2]).ok, false, "送ったあとなのに止められる");
+  });
+  test("担当者行き：Discordの「今から対応する」・管理ページの返信／対応済のどれかで、自動のメッセージは送らない", () => {
+    const env = mk();
+    escalate(env, "UB");
+    const tok = /page=claim&t=([A-Z0-9]+)/.exec(discordCalls(env).pop().body.content)[1];
+    assert.strictEqual(env.run("claimStaffNotice")("bad").ok, false);
+    assert.strictEqual(env.run("claimStaffNotice")(tok).ok, true);
+    assert.ok(!env.docStore["staffdue_UB"], "止まっていない");
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 0);
+    escalate(env, "UC");
+    env.run("adminSendLineInquiry")("adminpw", "UC", "返事です");
+    assert.ok(!env.docStore["staffdue_UC"], "管理ページから返信したのに止まらない");
+    escalate(env, "UD");
+    env.run("adminResolveInquiry")("adminpw", "UD");
+    assert.ok(!env.docStore["staffdue_UD"], "対応済にしたのに止まらない");
+    // 担当者待ちでなくなっていたら（シートで直接変えた場合も）、時間が来ても送らない
+    escalate(env, "UE");
+    const sh = env.sheets["LINE記録"]; sh.getRange(env.run("findLineRow")(sh, "UE"), 4).setValue("ボット対応");
+    age(env, "UE", 1);
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 0);
+    assert.strictEqual(pushesTo(env, "UE").length, 0);
+  });
+  test("担当者行き：「今から対応する」のページは、開いただけでは止めない（ボタンを押したときだけ）／おかしい合言葉は入れない", () => {
+    const env = mk();
+    const out = { setTitle() { return out; }, addMetaTag() { return out; }, setXFrameOptionsMode() { return out; } };
+    env.run("HtmlService").createHtmlOutput = (h) => { out.html = h; return out; };
+    env.run("HtmlService").XFrameOptionsMode = { ALLOWALL: "ALLOWALL" };
+    escalate(env, "UG");
+    const tok = /page=claim&t=([A-Z0-9]+)/.exec(discordCalls(env).pop().body.content)[1];
+    env.run("doGet")({ parameter: { page: "claim", t: tok } });
+    assert.ok(env.docStore["staffdue_UG"], "ページを開いただけで止まった（Discordのリンクの下見でも止まってしまう）");
+    assert.ok(out.html.indexOf(".claimStaffNotice(\"" + tok + "\")") >= 0);
+    env.run("claimPage")("<script>alert(1)</script>");
+    assert.ok(out.html.indexOf("alert(1)") < 0, "おかしい文字がページに入った");
+  });
+  test("担当者行き：待っている間に送ってきても、30分は「担当者」と言わない（チャットの邪魔をしない）", () => {
+    const env = mk();
+    escalate(env, "UF");
+    const r = lineCalls(env, "reply").length;
+    handle(env, "UF", "まだですか");
+    assert.strictEqual(lineCalls(env, "reply").length, r);
   });
 }
 
