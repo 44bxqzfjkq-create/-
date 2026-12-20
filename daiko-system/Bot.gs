@@ -591,11 +591,17 @@ function notifyStaff(name, orders, text, reason, userId) {
   var no = orders && orders.length ? orders[orders.length - 1].receiptNo : "";
   if (!BOT_DRY_RUN) logEscalation(name, text, reason); // AI店長の改善係が、週1で読み返す
   var pending = userId ? pendingStaffNotice(userId) : null;
+  var ticket = null;
+  try { ticket = userId && !BOT_DRY_RUN ? activeTicket(userId) : null; } catch (e) {}
+  var claim = pending ? "\n\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たっても対応しなければ、お客さんに「担当者から連絡します」を自動で送ります" +
+    "\n💬 今から対応するならタップ（自動のメッセージを止める）\n<" + appUrl() + "?page=claim&t=" + pending.token + ">" : "";
+  if (ticket) { // チケットがあれば、くわしい内容はチケットに。返事もチケットに書けばLINEに届く
+    ticketPost(ticket.thread, "🙋 担当者の対応が必要です\n理由: " + reason + "\nメッセージ: " + safeForLog(text) + claim +
+      "\n\n✍️ このチケットに返事を書くと、お客さんのLINEに届きます（「#」で始めるとメモ）");
+  }
   notifyAdmin((BOT_DRY_RUN ? "【テスト】" : "") + "🙋 担当者の対応が必要です\nお客さん: " + noMention(name) +
     (no ? "\n受付番号: " + no : "") + "\n理由: " + reason +
-    "\nメッセージ: " + safeForLog(text) + "\n" + appUrl() + "?page=admin" +
-    (pending ? "\n\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たっても対応しなければ、お客さんに「担当者から連絡します」を自動で送ります" +
-      "\n💬 今から対応するならタップ（自動のメッセージを止める）\n<" + appUrl() + "?page=claim&t=" + pending.token + ">" : ""));
+    "\nメッセージ: " + safeForLog(text) + "\n" + (ticket ? "🎫 " + ticketUrl(ticket.thread) : appUrl() + "?page=admin") + claim);
 }
 
 // ===================================================================
@@ -625,6 +631,8 @@ function handleTextMessage(userId, replyToken, rawText) {
 
   var sheet = ordersSheet();
   var orders = ordersOfUser(sheet, userId);
+  // 注文チケットがある人のメッセージは、チケットにも入れる（IDやパスワードらしきものは入れない）
+  try { ticketNoteUser(userId, "💬 お客さん：" + safeForLog(text)); } catch (e) {}
 
   // 1. IDやパスワードらしきもの：AIに送らない・記録しない
   if (looksLikeCredentials(text)) {
@@ -774,6 +782,7 @@ function handleLink(userId, replyToken, name, link) {
   lockRun(function () { sheet.getRange(row, LINE_COL).setValue(userId); });
   var menu = String(sheet.getRange(row, col("希望メニュー")).getValue());
   upsertLineRecord(userId, name, { receiptNo: link.receiptNo, summary: clip("注文：" + menu, 120), status: "ボット対応" });
+  try { orderNotice(sheet, row, "🔗 お客さんのLINEとつながりました（" + noMention(name) + "）", false); } catch (e) {}
   lineReply(replyToken, "✅ 受付を確認しました！\n📋 受付番号\n" + link.receiptNo + "\n\nご注文ありがとう\nございます🙏\n\n🎮 順番に代行を進めます\n📊 進み具合は「進捗」と\n送ると確認できます\n📦 納品したらLINEで\nお知らせします");
 }
 
@@ -880,6 +889,7 @@ function adminSendLineInquiry(key, uid, text) {
   if (!row) return { ok: false, reason: "お客さんが見つかりません。" };
   if (uid === "TEST_USER") return { ok: false, reason: "テスト用の行には送れません。" };
   if (!linePush(String(uid), text)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
+  try { ticketNoteUser(String(uid), "📤 管理ページからLINEを送りました：\n" + clip(text, 500)); } catch (e) {}
   startHoldClock(String(uid)); // あなたが返信した → そこから30分は「確認中です」を出さない
   cancelStaffNotice(String(uid)); // あなたが来た → 「担当者から連絡します」の自動メッセージは送らない
   return { ok: true };
@@ -943,6 +953,7 @@ function handleEvent(ev) {
     if (getLineRecord(userId).status === "無視") return;
     // 画像などは担当者へ（Discordへの連絡は、同じ人について10分に1回まで）
     lineReply(ev.replyToken, BOT.NON_TEXT_REPLY);
+    try { ticketNoteUser(userId, "🖼 お客さんが画像などを送りました（LINEのチャットで確認してください）"); } catch (e) {}
     if (!staffPingAllowed(userId)) return;
     var name = getDisplayName(userId);
     notifyStaff(name, ordersOfUser(ordersSheet(), userId), "（" + ((ev.message && ev.message.type) || "不明") + " が届きました）", "文字以外のメッセージです。LINE公式アカウントのチャットで確認してください");
@@ -1571,6 +1582,7 @@ function claimPage(token) {
 
 /** 5分ごと：時間が来た「担当者から連絡します」を送る */
 function sendDueStaffNotices() {
+  try { pollTicketReplies(); } catch (e) { Logger.log("チケットの返事の確認に失敗: " + e); } // チケットに書いた返事をLINEへ（同じ5分ごとの係で動かす）
   var store = PropertiesService.getDocumentProperties(), all = store.getProperties(), now = Date.now(), sent = 0;
   Object.keys(all).forEach(function (k) {
     if (k.indexOf("staffdue_") !== 0) return;
@@ -1581,6 +1593,7 @@ function sendDueStaffNotices() {
     if (!p || getLineRecord(uid).status !== "担当者待ち") return; // もう対応済み・無視など
     if (linePush(uid, BOT.STAFF_LATE)) {
       sent++;
+      try { ticketNoteUser(uid, "⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、お客さんに「担当者から連絡します」を送りました"); } catch (e) {}
       var rec = getLineRecord(uid);
       notifyAdmin("⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、" + noMention(rec.name || "お客さん") + "さんに「担当者から連絡します」を送りました。返事をお願いします🙏\n" + appUrl() + "?page=admin");
     }
@@ -1600,3 +1613,179 @@ function ensureStaffNoticeTrigger() {
   }
 }
 
+
+// ===================================================================
+// 🎫 注文チケット（Discordのフォーラム）
+// ===================================================================
+// 新しい注文が入るとチケット（フォーラムの投稿）が開き、その注文のこと（状態・お客さんのLINE・担当者行き）が
+// 全部その中に入る。完了すると、ラベルが「完了」になって閉じる（カギがかかる）。
+// チケットの中であなたが書いた文は、5分以内にお客さんのLINEに届く（「#」で始めるとメモになり、送られない）。
+// 必要なスクリプト プロパティ：DISCORD_BOT_TOKEN（ボットのトークン）・DISCORD_TICKET_FORUM（フォーラムのチャンネルID）
+// 準備の関数：ticketInviteLink（ボットをサーバーに入れるリンクを出す）→ setupTickets（ラベルを作る）
+var TICKET = {
+  API: "https://discord.com/api/v10",
+  TAGS: ["未対応", "代行中", "再入力待ち", "納品済", "完了", "優先"],
+  MEMO: "#",
+  // ボットに必要な権限：チャンネルを見る・送る・埋め込み・履歴・リアクション・チャンネル管理（ラベル作成）・スレッド管理/作成/送信
+  PERMISSIONS: "326417599568"
+};
+function ticketEnabled() { return !!(prop("DISCORD_BOT_TOKEN") && prop("DISCORD_TICKET_FORUM")); }
+
+function discordApi(path, method, body) {
+  var opts = { method: method || "get", headers: { Authorization: "Bot " + prop("DISCORD_BOT_TOKEN") }, muteHttpExceptions: true };
+  if (body !== undefined) { opts.contentType = "application/json"; opts.payload = JSON.stringify(body); }
+  for (var attempt = 0; attempt < 2; attempt++) {
+    var res = UrlFetchApp.fetch(TICKET.API + path, opts), code = res.getResponseCode(), text = res.getContentText(), data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) {}
+    if (code === 429 && attempt === 0) { try { Utilities.sleep(Math.min(2000, Math.ceil(((data && data.retry_after) || 1) * 1000))); } catch (e) {} continue; }
+    return { code: code, data: data, ok: code >= 200 && code < 300 };
+  }
+}
+
+/** ① ボットをサーバーに入れるリンクを実行ログに出す */
+function ticketInviteLink() {
+  if (!prop("DISCORD_BOT_TOKEN")) { Logger.log("★ スクリプト プロパティに DISCORD_BOT_TOKEN を入れてください。"); return ""; }
+  var me = discordApi("/oauth2/applications/@me");
+  if (!me.ok) { Logger.log("★ ボットのトークンが正しくないようです（" + me.code + "）。"); return ""; }
+  var url = "https://discord.com/oauth2/authorize?client_id=" + me.data.id + "&scope=bot&permissions=" + TICKET.PERMISSIONS;
+  Logger.log("👇 このリンクを開いて、ボットをサーバーに追加してください\n" + url);
+  return url;
+}
+
+/** ② フォーラムに「未対応・代行中・…・完了・優先」のラベルを作る（何回実行しても大丈夫）*/
+function setupTickets() {
+  if (!ticketEnabled()) { Logger.log("★ DISCORD_BOT_TOKEN と DISCORD_TICKET_FORUM を入れてください。"); return { ok: false }; }
+  var forumId = prop("DISCORD_TICKET_FORUM");
+  var ch = discordApi("/channels/" + forumId);
+  if (!ch.ok) { Logger.log("★ フォーラムが見つかりません（" + ch.code + "）。チャンネルIDと、ボットがサーバーに入っているかを確認してください。"); return { ok: false }; }
+  if (ch.data.type !== 15) { Logger.log("★ このチャンネルはフォーラムではありません。チャンネルの種類「フォーラム」で作ってください。"); return { ok: false }; }
+  var tags = ch.data.available_tags || [], have = tags.map(function (t) { return t.name; });
+  var add = TICKET.TAGS.filter(function (n) { return have.indexOf(n) < 0; }).map(function (n) { return { name: n }; });
+  if (add.length) {
+    var up = discordApi("/channels/" + forumId, "patch", { available_tags: tags.concat(add) });
+    if (!up.ok) { Logger.log("★ ラベルを作れませんでした（" + up.code + "）。ボットに「チャンネルの管理」の権限があるか確認してください。"); return { ok: false }; }
+    tags = up.data.available_tags || [];
+  }
+  var map = {};
+  tags.forEach(function (t) { map[t.name] = t.id; });
+  var store = PropertiesService.getDocumentProperties();
+  store.setProperty("ticket_tags", JSON.stringify(map));
+  store.setProperty("ticket_guild", String(ch.data.guild_id || ""));
+  ensureStaffNoticeTrigger(); // 5分ごとに、チケットに書かれた返事をLINEに届ける
+  Logger.log("✅ チケットの準備ができました。新しい注文から、フォーラムにチケットが開きます。");
+  return { ok: true, tags: map };
+}
+function ticketTags(names) {
+  var map = {};
+  try { map = JSON.parse(PropertiesService.getDocumentProperties().getProperty("ticket_tags") || "{}"); } catch (e) {}
+  return names.map(function (n) { return map[n]; }).filter(Boolean);
+}
+function ticketUrl(threadId) {
+  var g = PropertiesService.getDocumentProperties().getProperty("ticket_guild");
+  return g && threadId ? "https://discord.com/channels/" + g + "/" + threadId : "";
+}
+function ticketOfRow(sheet, row) { return String(sheet.getRange(row, TICKET_COL).getValue() || ""); }
+
+/** 新しい注文 → チケットを開く（できなかったら false。そのときは今までどおりの通知になる）*/
+function openTicket(record, row) {
+  var priority = isPriorityMenu(record["希望メニュー"]);
+  var name = (priority ? "🔴 " : "🆕 ") + record["受付番号"] + "｜" + String(record["依頼者"] || "-") + "｜" + String(record["希望メニュー"] || "");
+  var r = discordApi("/channels/" + prop("DISCORD_TICKET_FORUM") + "/threads", "post", {
+    name: clip(name, 100), auto_archive_duration: 10080,
+    applied_tags: ticketTags(["未対応"].concat(priority ? ["優先"] : [])),
+    message: { embeds: [orderEmbed(record, priority)], allowed_mentions: { parse: [] } }
+  });
+  if (!r.ok || !r.data || !r.data.id) { Logger.log("チケットを開けませんでした: " + r.code); return false; }
+  ordersSheet().getRange(row, TICKET_COL).setValue(String(r.data.id));
+  return true;
+}
+
+/** チケットに書き込む */
+function ticketPost(threadId, text) {
+  if (!threadId || !ticketEnabled()) return false;
+  return discordApi("/channels/" + threadId + "/messages", "post", { content: clip(String(text), 1900), allowed_mentions: { parse: [] } }).ok;
+}
+/** 注文のチケットに書く。alsoPing なら通常チャンネルにも（チケットのリンク付きで）知らせる。チケットがなければ通常チャンネルへ */
+function orderNotice(sheet, row, text, alsoPing) {
+  var t = ticketEnabled() ? ticketOfRow(sheet, row) : "";
+  var posted = t && ticketPost(t, text);
+  if (!posted || alsoPing) notifyAdmin(text + (posted ? "\n🎫 " + ticketUrl(t) : ""));
+}
+/** お客さんの、まだ完了していない注文のチケット（いちばん新しいもの）*/
+function activeTicket(userId) {
+  if (!userId || !ticketEnabled()) return null;
+  var sheet = ordersSheet(), orders = ordersOfUser(sheet, userId);
+  for (var i = orders.length - 1; i >= 0; i--) {
+    if (orders[i].status === "完了") continue;
+    var t = ticketOfRow(sheet, orders[i].row);
+    if (t) return { thread: t, row: orders[i].row, receiptNo: orders[i].receiptNo };
+  }
+  return null;
+}
+function ticketNoteUser(userId, text) {
+  var a = activeTicket(userId);
+  return a ? ticketPost(a.thread, text) : false;
+}
+
+/** 状態が変わった → ラベルを付け替えて書き込む。完了ならカギをかけて閉じる */
+var TICKET_STATUS_TEXT = { "未対応": "📥 未対応に戻しました", "代行中": "🎮 代行中にしました", "再入力待ち": "🔁 再入力待ち（お客さんに入力し直しをお願いしました）",
+  "納品済": "📦 納品しました（お客さんの「OK」か、24時間で自動で完了）", "完了": "✅ 完了しました。このチケットを閉じます" };
+function ticketOnStatus(sheet, row, status) {
+  var t = ticketEnabled() ? ticketOfRow(sheet, row) : "";
+  if (!t) return;
+  var tags = ticketTags([status].concat(isPriorityMenu(sheet.getRange(row, col("希望メニュー")).getValue()) ? ["優先"] : []));
+  if (status === "完了") {
+    ticketPost(t, TICKET_STATUS_TEXT[status]);
+    discordApi("/channels/" + t, "patch", { applied_tags: tags, archived: true, locked: true });
+  } else {
+    discordApi("/channels/" + t, "patch", { applied_tags: tags, archived: false, locked: false }); // 完了から戻したときは開き直す
+    ticketPost(t, TICKET_STATUS_TEXT[status] || ("📌 " + status));
+  }
+}
+
+/** 5分ごと：チケットにあなたが書いた返事を、お客さんのLINEに届ける（「#」で始まる文はメモなので送らない）*/
+function pollTicketReplies() {
+  if (!ticketEnabled()) return 0;
+  var sheet = ordersSheet(), last = sheet ? sheet.getLastRow() : 0, sent = 0;
+  if (last < 2) return 0;
+  var store = PropertiesService.getDocumentProperties();
+  var v = sheet.getRange(2, 1, last - 1, TICKET_COL).getValues();
+  for (var i = 0; i < v.length; i++) {
+    var thread = String(v[i][TICKET_COL - 1] || "");
+    if (!thread || normStatus(v[i][col("ステータス") - 1]) === "完了") continue;
+    var after = store.getProperty("tlast_" + thread) || thread;
+    var r = discordApi("/channels/" + thread + "/messages?after=" + after + "&limit=50");
+    if (!r.ok || !r.data || !r.data.length) continue;
+    var msgs = r.data.slice().sort(function (a, b) { return a.id.length - b.id.length || (a.id < b.id ? -1 : 1); });
+    var userId = String(v[i][LINE_COL - 1] || "");
+    msgs.forEach(function (m) {
+      after = m.id;
+      if (!m.author || m.author.bot || m.webhook_id) return; // ボット自身・通知の書き込みは送らない
+      var text = String(m.content || "").trim();
+      if (!text) {
+        if (!(m.attachments && m.attachments.length)) warnNoContentIntent(thread);
+        else ticketPost(thread, "⚠️ 画像はLINEに送れません。文字だけ送れます");
+        return;
+      }
+      if (text.indexOf(TICKET.MEMO) === 0 || text.indexOf("＃") === 0) return; // メモ
+      if (!userId) { ticketPost(thread, "⚠️ このお客さんはまだLINEとつながっていないので、送れませんでした"); return; }
+      if (linePush(userId, wrapForPhone(text, BOT.LINE_WIDTH))) { // スマホで変なところで折り返さないように
+        sent++;
+        discordApi("/channels/" + thread + "/messages/" + m.id + "/reactions/" + encodeURIComponent("✅") + "/@me", "put");
+        startHoldClock(userId);   // あなたが返事した → 30分は「確認中です」を出さない
+        cancelStaffNotice(userId); // 「担当者から連絡します」の自動メッセージも止める
+        addHistory(userId, "（担当者の返事）", clip(text, 500));
+      } else {
+        ticketPost(thread, "⚠️ LINEに送れませんでした（" + pushFailReason(userId) + "）");
+      }
+    });
+    store.setProperty("tlast_" + thread, after);
+  }
+  return sent;
+}
+function warnNoContentIntent(thread) {
+  var cache = CacheService.getScriptCache();
+  if (cache.get("intent_warned")) return;
+  cache.put("intent_warned", "1", 21600);
+  ticketPost(thread, "⚠️ 書いた文が読み取れませんでした。Discordの開発者ページで、ボットの「MESSAGE CONTENT INTENT」をオンにしてください");
+}

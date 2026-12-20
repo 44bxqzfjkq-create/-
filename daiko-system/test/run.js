@@ -27,6 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
+  const discord = { nextId: 1000, channels: { FORUM: { id: "FORUM", type: 15, guild_id: "G1", available_tags: [] } }, threads: {}, inbox: {}, reactions: [], deleted: [], fail: 0 };
   const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0, profileFail: false, pushFail: 0 };
 
   function colToIdx(c) { return c - 1; }
@@ -122,6 +123,37 @@ function makeEnv(props, opts) {
         if (/\/v2\/bot\/richmenu\/list$/.test(url)) return res(200, JSON.stringify({ richmenus: lineQuota.richmenus }));
         if (/\/richmenu\/[^/]+\/content$/.test(url) && lineQuota.uploadFail) return res(lineQuota.uploadFail, "bad image");
         if (/\/v2\/bot\/richmenu\/[^/]+$/.test(url) && opts.method === "delete") { lineQuota.richmenus = lineQuota.richmenus.filter(m => url.slice(-m.richMenuId.length - 1) !== "/" + m.richMenuId); return res(200, "{}"); }
+        if (url.indexOf("discord.com/api/v10") >= 0) {
+          const D = discord, p = url.split("/api/v10")[1], m = (opts.method || "get").toLowerCase();
+          if (D.fail) return res(D.fail, "{}");
+          if (p === "/oauth2/applications/@me") return res(200, JSON.stringify({ id: "APP1" }));
+          let mm;
+          if ((mm = /^\/channels\/([^/?]+)\/threads$/.exec(p)) && m === "post") {
+            const id = String(D.nextId++); D.threads[id] = { id, name: body.name, applied_tags: body.applied_tags || [], archived: false, locked: false, messages: [body.message] };
+            return res(201, JSON.stringify({ id }));
+          }
+          if ((mm = /^\/channels\/([^/?]+)\/messages\?after=(\d+)/.exec(p)) && m === "get") {
+            const list = (D.inbox[mm[1]] || []).filter(x => BigInt(x.id) > BigInt(mm[2]));
+            return res(200, JSON.stringify(list.slice().reverse()));
+          }
+          if ((mm = /^\/channels\/([^/?]+)\/messages\/([^/]+)\/reactions\//.exec(p)) && m === "put") { D.reactions.push(mm[2]); return res(204, ""); }
+          if ((mm = /^\/channels\/([^/?]+)\/messages$/.exec(p)) && m === "post") {
+            const th = D.threads[mm[1]]; if (!th) return res(404, "{}");
+            if (th.locked || th.archived) return res(400, JSON.stringify({ code: 50083 }));
+            th.messages.push(body); return res(200, JSON.stringify({ id: String(D.nextId++) }));
+          }
+          if ((mm = /^\/channels\/([^/?]+)$/.exec(p))) {
+            const id = mm[1];
+            if (m === "get") return D.channels[id] ? res(200, JSON.stringify(D.channels[id])) : res(404, "{}");
+            if (m === "patch") {
+              if (D.channels[id]) { D.channels[id].available_tags = body.available_tags.map(t => t.id ? t : Object.assign({ id: "TAG_" + t.name }, t)); return res(200, JSON.stringify(D.channels[id])); }
+              if (D.threads[id]) { Object.assign(D.threads[id], body); return res(200, "{}"); }
+              return res(404, "{}");
+            }
+            if (m === "delete") { delete D.threads[id]; D.deleted.push(id); return res(200, "{}"); }
+          }
+          return res(404, "{}");
+        }
         if (url.indexOf("api.anthropic.com") >= 0) {
           const next = aiQueue.shift();
           if (!next) return res(500, "no scripted ai response");
@@ -145,7 +177,7 @@ function makeEnv(props, opts) {
     vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
   }
   const run = (code) => vm.runInContext(code, ctx);
-  return { ctx, run, logs, fetchLog, aiQueue, cacheStore, sheets, ss, triggers, docStore, trashed, lineQuota };
+  return { ctx, run, logs, fetchLog, aiQueue, cacheStore, sheets, ss, triggers, docStore, trashed, lineQuota, discord };
 }
 
 const BASE_PROPS = {
@@ -1638,6 +1670,120 @@ test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数�
   const m = discordCalls(env).map(c => (c.body && c.body.content) || "").filter(t => t.indexOf("昨日のまとめ") >= 0).pop();
   assert.ok(m.indexOf("担当者待ちのお客さん: 1人") >= 0 && m.indexOf("残り送信数: 150通") >= 0, m);
 });
+
+// ---------------- 5j. 注文チケット（Discordのフォーラム） ----------------
+{
+  const U = "U" + "d".repeat(32);
+  const mk = () => { const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_BOT_TOKEN: "BOTTOKEN", DISCORD_TICKET_FORUM: "FORUM" })); env.run("setup")(); assert.ok(env.run("setupTickets")().ok); return env; };
+  const handle = (env, u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  let seq = 0;
+  const order = (env, menu) => { const o = env.run("submitOrder")({ selected: [menu || "ツムレベルMAX 1体"], requester: "たろう", amount: 300, contact: "t" + (++seq) + "@x.com:pw1234", note: "", image: IMG }); assert.ok(o.ok, JSON.stringify(o)); return o; };
+  const thread = (env) => Object.values(env.discord.threads).pop();
+  const texts = (th) => th.messages.map(m => m.content || "").join("\n");
+  const tagNames = (th) => th.applied_tags.map(id => id.replace("TAG_", "")).sort();
+
+  test("チケット：準備でラベルを作り、ボットを入れるリンクも出せる", () => {
+    const env = mk();
+    assert.deepStrictEqual(env.discord.channels.FORUM.available_tags.map(t => t.name), ["未対応", "代行中", "再入力待ち", "納品済", "完了", "優先"]);
+    assert.ok(env.discord.channels.FORUM.available_tags.every(t => t.id));
+    assert.ok(env.run("setupTickets")().ok, "2回目でこわれた");
+    assert.strictEqual(env.discord.channels.FORUM.available_tags.length, 6, "ラベルが二重にできた");
+    assert.ok(/client_id=APP1&scope=bot&permissions=\d+/.test(env.run("ticketInviteLink")()));
+    assert.ok(env.fetchLog.filter(c => c.url.indexOf("discord.com/api") >= 0).every(c => c.headers.Authorization === "Bot BOTTOKEN"));
+  });
+  test("チケット：注文が入るとチケットが開き、つながる→代行→納品→完了まで中に入って、完了で閉じる", () => {
+    const env = mk();
+    const before = discordCalls(env).length;
+    const o = order(env);
+    const th = thread(env);
+    assert.ok(th && th.name.indexOf(o.receiptNo) >= 0 && th.name.indexOf("たろう") >= 0, JSON.stringify(th));
+    assert.deepStrictEqual(tagNames(th), ["未対応"]);
+    assert.ok(th.messages[0].embeds[0].fields.some(f => f.value === o.receiptNo));
+    assert.strictEqual(discordCalls(env).length, before, "チケットがあるのに、通常チャンネルにも注文を送った");
+    assert.strictEqual(String(env.sheets["受付"].getRange(env.run("findOrderRow")(env.sheets["受付"], o.receiptNo), 18).getValue()), th.id);
+    handle(env, U, o.lineText);
+    assert.ok(texts(th).indexOf("LINEとつながりました") >= 0);
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+    assert.deepStrictEqual(tagNames(th), ["代行中"]);
+    env.run("workerStart")("workerpw", o.receiptNo);
+    env.run("workerSendCode")("workerpw", o.receiptNo, "1234");
+    handle(env, U, "まだですか？");
+    handle(env, U, "パスワードは Secret123x です");
+    env.run("workerDeliver")("workerpw", o.receiptNo);
+    assert.deepStrictEqual(tagNames(th), ["納品済"]);
+    const tx = texts(th);
+    ["代行中にしました", "代行を始めました", "確認番号", "💬 お客さん：まだですか", "納品しました"].forEach(w => assert.ok(tx.indexOf(w) >= 0, w + " がない:\n" + tx));
+    assert.ok(tx.indexOf("Secret123x") < 0, "パスワードがチケットに入った");
+    handle(env, U, "ありがとうございました！");
+    assert.deepStrictEqual(tagNames(th), ["完了"]);
+    assert.ok(th.locked && th.archived, "完了したのに閉じていない");
+    assert.ok(texts(th).indexOf("完了しました") >= 0);
+  });
+  test("チケット：優先の注文はラベル「優先」／チケットが開けなければ今までどおり通常チャンネルへ", () => {
+    const env = mk();
+    order(env, "依頼優先権");
+    assert.deepStrictEqual(tagNames(thread(env)), ["優先", "未対応"]);
+    assert.ok(thread(env).name.indexOf("🔴") === 0);
+    env.discord.fail = 500;
+    const d = discordCalls(env).length;
+    order(env);
+    assert.ok(discordCalls(env).length > d, "チケットが開けないのに、どこにも知らせていない");
+  });
+  test("チケット：担当者行きはチケットにくわしく書き、通常チャンネルにはチケットのリンク付きで知らせる", () => {
+    const env = mk();
+    const o = order(env); handle(env, U, o.lineText);
+    env.aiQueue.push({ text: JSON.stringify({ reply: "すみません🙏", need_staff: true, summary: "返金" }) });
+    handle(env, U, "返金してほしいです");
+    const th = thread(env);
+    assert.ok(texts(th).indexOf("担当者の対応が必要です") >= 0 && texts(th).indexOf("page=claim") >= 0, texts(th));
+    const ping = discordCalls(env).map(c => (c.body && c.body.content) || "").filter(t => t.indexOf("担当者の対応が必要です") >= 0).pop();
+    assert.ok(ping.indexOf("https://discord.com/channels/G1/" + th.id) >= 0, ping);
+  });
+  test("チケット：チケットに書いた返事はLINEに届く（#はメモ・ボットの書き込みは送らない・二重に送らない）", () => {
+    const env = mk();
+    const o = order(env); handle(env, U, o.lineText);
+    const th = thread(env);
+    env.aiQueue.push({ text: JSON.stringify({ reply: "すみません🙏", need_staff: true, summary: "返金" }) });
+    handle(env, U, "返金してほしいです");
+    assert.ok(env.docStore["staffdue_" + U], "30分の自動メッセージが予約されていない");
+    const id = (n) => String(BigInt(th.id) + BigInt(n));
+    env.discord.inbox[th.id] = [
+      { id: id(1), author: { id: "ME", bot: false }, content: "#この人は常連" },
+      { id: id(2), author: { id: "BOT", bot: true }, content: "ボットの書き込み" },
+      { id: id(3), author: { id: "ME", bot: false }, content: "確認しました！今から返金の手続きをします" }
+    ];
+    const p0 = lineCalls(env, "push").length;
+    assert.strictEqual(env.run("sendDueStaffNotices")(), 0);
+    const pushes = lineCalls(env, "push").slice(p0);
+    assert.strictEqual(pushes.length, 1, "メモやボットの書き込みまで送った");
+    assert.strictEqual(pushes[0].body.to, U);
+    assert.strictEqual(pushes[0].body.messages[0].text.replace(/\n/g, ""), "確認しました！今から返金の手続きをします");
+    assert.deepStrictEqual(env.discord.reactions, [id(3)], "送れた印（✅）が付いていない");
+    assert.ok(!env.docStore["staffdue_" + U], "返事したのに30分の自動メッセージが止まっていない");
+    env.run("pollTicketReplies")();
+    assert.strictEqual(lineCalls(env, "push").length, p0 + 1, "同じ返事を二重に送った");
+    // LINEとつながっていない注文には送れないと書き込む
+    const o2 = order(env); const th2 = thread(env);
+    env.discord.inbox[th2.id] = [{ id: String(BigInt(th2.id) + 1n), author: { id: "ME" }, content: "こんにちは" }];
+    env.run("pollTicketReplies")();
+    assert.ok(texts(th2).indexOf("まだLINEとつながっていない") >= 0, texts(th2));
+    // 文が読み取れない（MESSAGE CONTENT INTENT がオフ）→ 1回だけ知らせる
+    env.discord.inbox[th2.id].push({ id: String(BigInt(th2.id) + 2n), author: { id: "ME" }, content: "" }, { id: String(BigInt(th2.id) + 3n), author: { id: "ME" }, content: "" });
+    env.run("pollTicketReplies")();
+    assert.strictEqual(texts(th2).split("MESSAGE CONTENT INTENT").length - 1, 1, texts(th2));
+  });
+  test("チケット：すべての記録を削除すると、チケットも消える／ボットの設定がなければ何もしない", () => {
+    const env = mk();
+    const o = order(env); const th = thread(env);
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "完了");
+    assert.ok(env.run("adminWipeAll")("adminpw", "すべて削除").ok);
+    assert.ok(env.discord.deleted.indexOf(th.id) >= 0, "チケットが消えていない");
+    const e2 = makeEnv(BASE_PROPS); e2.run("setup")();
+    e2.run("submitOrder")({ selected: ["BAN保証"], requester: "花子", amount: 300, contact: "a@b.c:pw", note: "", image: IMG });
+    assert.ok(!e2.fetchLog.some(c => c.url.indexOf("discord.com/api") >= 0), "ボットの設定がないのにボットを使った");
+    assert.strictEqual(e2.run("pollTicketReplies")(), 0);
+  });
+}
 
 // ---------------- 7. 通し：TikTokから来たお客さんが注文して、友だちを紹介するまで ----------------
 test("通し：友だち追加→TikTokのリンク→料金・流れ→注文→代行→納品→完了→口コミ→紹介→予算の相談→担当者行き→朝礼", () => {

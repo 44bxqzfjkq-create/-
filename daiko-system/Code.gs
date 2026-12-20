@@ -52,6 +52,7 @@ var LINE_COL = CONFIG.HEADER.length + 4;   // お客さんのLINE（連携後に
 var FIX_COL = CONFIG.HEADER.length + 5;    // お客さんがアカウントを入力し直した回数
 var DELIVERED_COL = CONFIG.HEADER.length + 6; // 納品済にした日時（自動で完了にするため）
 var STARTED_COL = CONFIG.HEADER.length + 7;   // 代行者が「代行を始める」を押した日時
+var TICKET_COL = CONFIG.HEADER.length + 8;    // Discordの注文チケット（フォーラムの投稿）の番号
 
 // ===== 小さな道具 =====
 function prop(name) {
@@ -282,11 +283,20 @@ function discordSend(url, text) {
 function notifyAdmin(text) { discordText(text); }
 
 function notifyDiscord(record, row) {
+  if (ticketEnabled() && openTicket(record, row)) return; // 注文チケットが使えるときは、チケットを開く
   var priority = isPriorityMenu(record["希望メニュー"]);
   var url = discordUrl(priority);
   if (!url) return;
-  // 代行アカウントの情報と支払い写真は、Discordには載せません（管理ページでだけ見られます）
-  var embed = {
+  var res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
+    payload: JSON.stringify({ embeds: [orderEmbed(record, priority)] }), muteHttpExceptions: true });
+  if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) return;
+  var msgId = String((JSON.parse(res.getContentText()) || {}).id || "");
+  if (msgId) ordersSheet().getRange(row, MSG_ID_COL).setValue(msgId);
+}
+
+/** 注文の通知・チケットの中身（代行アカウントの情報と支払い写真は、Discordには載せません。管理ページでだけ見られます）*/
+function orderEmbed(record, priority) {
+  return {
     title: priority ? "🔴 優先依頼" : "🆕 新しい依頼",
     url: appUrl() + "?page=admin",
     color: priority ? 15158332 : 3066993,
@@ -299,11 +309,6 @@ function notifyDiscord(record, row) {
     ],
     footer: { text: "タイトルを押すと管理ページが開きます" }
   };
-  var res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
-    payload: JSON.stringify({ embeds: [embed] }), muteHttpExceptions: true });
-  if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) return;
-  var msgId = String((JSON.parse(res.getContentText()) || {}).id || "");
-  if (msgId) ordersSheet().getRange(row, MSG_ID_COL).setValue(msgId);
 }
 
 /** 入力された金額が、選んだ商品の合計より少ないときの注意書き（ツムを複数頼んだときは多くなるのが正しい）*/
@@ -337,13 +342,13 @@ function applyStatusEffects(sheet, row, status, opts) {
     sheet.getRange(row, DELIVERED_COL).setValue(new Date());
     var msg = "🎉 代行が完了して\n商品を納品しました！\n\n✅ 内容をご確認ください\n\n👍 問題なければ\n「OK」「ありがとう」と\n返信してください\n\n💬 気になる点があれば\nそのままご連絡ください\n\n⏰ ご返信がなくても\n" + CONFIG.AUTO_COMPLETE_HOURS + "時間後に\n自動で完了になります";
     if (!(userId && linePush(userId, msg))) {
-      notifyAdmin("⚠️ " + receiptNo + " は納品済にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。手動でご連絡ください。");
+      orderNotice(sheet, row, "⚠️ " + receiptNo + " は納品済にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。手動でご連絡ください。", true);
     }
   }
   if (status === "再入力待ち") {
     var url = fixUrl(sheet, row);
     if (!(userId && linePush(userId, refillMessage(receiptNo, url)))) {
-      notifyAdmin("⚠️ " + receiptNo + " は「再入力待ち」にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。\n次のリンクを、お客さんに手動で送ってください。\n" + url);
+      orderNotice(sheet, row, "⚠️ " + receiptNo + " は「再入力待ち」にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。\n次のリンクを、お客さんに手動で送ってください。\n" + url, true);
     }
   }
   if (status === "完了") {
@@ -353,6 +358,7 @@ function applyStatusEffects(sheet, row, status, opts) {
       markLineRecordDone(userId);
     }
   }
+  try { ticketOnStatus(sheet, row, status); } catch (e) { Logger.log("チケットの更新に失敗: " + e); }
 }
 
 /** シートで直接ステータスを変えたときも、同じ動きにする */
@@ -415,7 +421,8 @@ function fixSubmit(receiptNo, tk, account) {
     return row;
   });
   if (!done) return { ok: false, message: "この受付は、いまは入力し直しの必要がありません。" };
-  notifyAdmin("🔁 " + receiptNo + " のアカウントが入力し直されました。代行者ページに戻っています。");
+  orderNotice(sheet, done, "🔁 " + receiptNo + " のアカウントが入力し直されました。代行者ページに戻っています。", true);
+  try { ticketOnStatus(sheet, done, "代行中"); } catch (e) {}
   return { ok: true };
 }
 
@@ -536,7 +543,7 @@ function adminWipeAll(key, phrase) {
   if (String(phrase || "").trim() !== WIPE_PHRASE) return { ok: false, reason: "確認の文字が違います。「" + WIPE_PHRASE + "」と入力してください。" };
   var sheet = ordersSheet();
   var last = sheet.getLastRow();
-  var v = last >= 2 ? sheet.getRange(2, 1, last - 1, MSG_ID_COL).getValues() : [];
+  var v = last >= 2 ? sheet.getRange(2, 1, last - 1, TICKET_COL).getValues() : [];
   var busy = v.filter(function (r) { return r[col("受付番号") - 1] && normStatus(r[col("ステータス") - 1]) !== "完了"; }).length;
   if (busy) return { ok: false, reason: "進行中の注文が" + busy + "件あります。お客さんに迷惑がかからないよう、全部「完了」にしてから消してください。" };
 
@@ -551,6 +558,8 @@ function adminWipeAll(key, phrase) {
         var url = discordUrl(isPriorityMenu(v[i][col("希望メニュー") - 1]));
         if (url) { try { UrlFetchApp.fetch(url + "/messages/" + msgId, { method: "delete", muteHttpExceptions: true }); } catch (e) {} }
       }
+      var ticket = String(v[i][TICKET_COL - 1] || ""); // 注文チケットも消す
+      if (ticket && ticketEnabled()) { try { discordApi("/channels/" + ticket, "delete"); } catch (e) {} }
     }
     try {
       var it = DriveApp.getFoldersByName(CONFIG.PHOTO_FOLDER_NAME);
@@ -587,7 +596,9 @@ function adminSendLine(key, receiptNo, text) {
   if (!row) return { ok: false, reason: "受付番号が見つかりません。" };
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
   if (!userId) return { ok: false, reason: "このお客様はまだLINEと結びついていません。" };
-  return linePush(userId, text) ? { ok: true } : { ok: false, reason: "LINEへの送信に失敗しました。" };
+  if (!linePush(userId, text)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
+  orderNotice(sheet, row, "📤 管理ページからLINEを送りました：\n" + clip(text, 500), false);
+  return { ok: true };
 }
 
 // ===== 売上だけリセット（注文の履歴は消さない）=====
@@ -677,7 +688,8 @@ function workerStart(key, receiptNo) {
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
   var msg = "🎮 順番が来たので\n代行を始めます！\n\n⚠️ 終わるまでゲームに\nログインしないでください🙏\n\n📩 作業が終わり次第\nご連絡いたします\n\n🔢 ログインの確認番号を\nお送りすることがあります。\n届いたら入力をお願いします";
   var sent = !!userId && linePush(userId, msg);
-  if (!sent) notifyAdmin("⚠️ " + receiptNo + " の代行を始めましたが、" + pushFailReason(userId) + "のため、お客さんに「ログインしないで」と伝えられていません。");
+  if (!sent) orderNotice(sheet, row, "⚠️ " + receiptNo + " の代行を始めましたが、" + pushFailReason(userId) + "のため、お客さんに「ログインしないで」と伝えられていません。", true);
+  else orderNotice(sheet, row, "🎮 代行を始めました（お客さんに「終わるまでログインしないで」と送りました）", false);
   return { ok: true, line: sent };
 }
 
@@ -692,7 +704,9 @@ function workerSendCode(key, receiptNo, code) {
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
   if (!userId) return { ok: false, reason: "お客さんがLINE未連携です。管理者に連絡してください。" };
   var msg = "🔢 ログインの確認番号です\n\n　　" + code + "\n\nスマホのLINEに出ている\n確認の画面に、この番号を\n入力してください🙏\n\n⏱️ 数分で無効になるので\nお早めにお願いします";
-  return linePush(userId, msg) ? { ok: true } : { ok: false, reason: "LINEへの送信に失敗しました。" };
+  if (!linePush(userId, msg)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
+  orderNotice(sheet, row, "🔢 ログインの確認番号を、お客さんに送りました", false);
+  return { ok: true };
 }
 
 /** 代行者：ログインできなかった → お客さんに入力し直しを頼む */
@@ -793,7 +807,8 @@ function setup() {
   sheet.getRange(1, FIX_COL).setValue("_fix");
   sheet.getRange(1, DELIVERED_COL).setValue("_delivered");
   sheet.getRange(1, STARTED_COL).setValue("_started");
-  sheet.hideColumns(MSG_ID_COL, 7);
+  sheet.getRange(1, TICKET_COL).setValue("_ticket");
+  sheet.hideColumns(MSG_ID_COL, 8);
   var rule = SpreadsheetApp.newDataValidation().requireValueInList(CONFIG.STATUSES, true).build();
   sheet.getRange(2, col("ステータス"), Math.max(sheet.getMaxRows() - 1, 1), 1).setDataValidation(rule);
 
