@@ -1686,7 +1686,11 @@ test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数�
     assert.ok(env.run("setupTickets")().ok, "2回目でこわれた");
     assert.strictEqual(env.discord.channels.FORUM.available_tags.length, 6, "ラベルが二重にできた");
     assert.ok(/client_id=APP1&scope=bot&permissions=\d+/.test(env.run("ticketInviteLink")()));
-    assert.ok(env.fetchLog.filter(c => c.url.indexOf("discord.com/api") >= 0).every(c => c.headers.Authorization === "Bot BOTTOKEN"));
+    assert.ok(env.fetchLog.filter(c => c.url.indexOf("discord.com/api") >= 0).every(c => c.headers.Authorization === "Bot BOTTOKEN" && /^DiscordBot \(/.test(c.headers["User-Agent"])));
+    env.discord.fail = 403;
+    assert.strictEqual(env.run("ticketInviteLink")(), "");
+    assert.ok(env.logs.join("\n").indexOf("権限がありません") >= 0 || env.logs.join("\n").indexOf("止めています") >= 0, env.logs.join("\n"));
+    assert.ok(env.logs.join("\n").indexOf("BOTTOKEN") < 0, "トークンをログに出した");
   });
   test("チケット：注文が入るとチケットが開き、つながる→代行→納品→完了まで中に入って、完了で閉じる", () => {
     const env = mk();

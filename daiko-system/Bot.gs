@@ -1629,21 +1629,31 @@ var TICKET = {
 function ticketEnabled() { return !!(prop("DISCORD_BOT_TOKEN") && prop("DISCORD_TICKET_FORUM")); }
 
 function discordApi(path, method, body) {
-  var opts = { method: method || "get", headers: { Authorization: "Bot " + prop("DISCORD_BOT_TOKEN") }, muteHttpExceptions: true };
+  // Discordは、ボットの通信に「DiscordBot (URL, バージョン)」の形の名乗り（User-Agent）を求めている
+  var opts = { method: method || "get", headers: { Authorization: "Bot " + prop("DISCORD_BOT_TOKEN"), "User-Agent": "DiscordBot (https://script.google.com, 1.0)" }, muteHttpExceptions: true };
   if (body !== undefined) { opts.contentType = "application/json"; opts.payload = JSON.stringify(body); }
   for (var attempt = 0; attempt < 2; attempt++) {
     var res = UrlFetchApp.fetch(TICKET.API + path, opts), code = res.getResponseCode(), text = res.getContentText(), data = null;
     try { data = text ? JSON.parse(text) : null; } catch (e) {}
     if (code === 429 && attempt === 0) { try { Utilities.sleep(Math.min(2000, Math.ceil(((data && data.retry_after) || 1) * 1000))); } catch (e) {} continue; }
-    return { code: code, data: data, ok: code >= 200 && code < 300 };
+    if (code >= 400) Logger.log("Discordの返事 " + code + "：" + clip(text, 300)); // トークンは出さない
+    return { code: code, data: data, ok: code >= 200 && code < 300, text: text };
   }
+}
+/** うまくいかなかった理由を、わかりやすい言葉にする */
+function discordWhy(r) {
+  if (r.code === 401) return "ボットのトークンが正しくありません。Discordの開発者ページで「トークンをリセット」して、DISCORD_BOT_TOKEN に貼り直してください。";
+  if (r.code === 403 && /40333|1020|internal network|Cloudflare|cloudflare/i.test(r.text || "")) return "DiscordがGoogle（Apps Script）からのボットの通信を止めています。少し時間をおいてもう一度試してください。続くようなら別の方法に切り替えます。";
+  if (r.code === 403) return "ボットに権限がありません。ボットがサーバーに入っているか、フォーラムを見られる権限があるか確認してください。";
+  if (r.code === 404) return "チャンネルが見つかりません。DISCORD_TICKET_FORUM のIDを確認してください。";
+  return "Discordの返事 " + r.code;
 }
 
 /** ① ボットをサーバーに入れるリンクを実行ログに出す */
 function ticketInviteLink() {
   if (!prop("DISCORD_BOT_TOKEN")) { Logger.log("★ スクリプト プロパティに DISCORD_BOT_TOKEN を入れてください。"); return ""; }
   var me = discordApi("/oauth2/applications/@me");
-  if (!me.ok) { Logger.log("★ ボットのトークンが正しくないようです（" + me.code + "）。"); return ""; }
+  if (!me.ok) { Logger.log("★ " + discordWhy(me)); return ""; }
   var url = "https://discord.com/oauth2/authorize?client_id=" + me.data.id + "&scope=bot&permissions=" + TICKET.PERMISSIONS;
   Logger.log("👇 このリンクを開いて、ボットをサーバーに追加してください\n" + url);
   return url;
@@ -1654,7 +1664,7 @@ function setupTickets() {
   if (!ticketEnabled()) { Logger.log("★ DISCORD_BOT_TOKEN と DISCORD_TICKET_FORUM を入れてください。"); return { ok: false }; }
   var forumId = prop("DISCORD_TICKET_FORUM");
   var ch = discordApi("/channels/" + forumId);
-  if (!ch.ok) { Logger.log("★ フォーラムが見つかりません（" + ch.code + "）。チャンネルIDと、ボットがサーバーに入っているかを確認してください。"); return { ok: false }; }
+  if (!ch.ok) { Logger.log("★ フォーラムを開けませんでした：" + discordWhy(ch)); return { ok: false }; }
   if (ch.data.type !== 15) { Logger.log("★ このチャンネルはフォーラムではありません。チャンネルの種類「フォーラム」で作ってください。"); return { ok: false }; }
   var tags = ch.data.available_tags || [], have = tags.map(function (t) { return t.name; });
   var add = TICKET.TAGS.filter(function (n) { return have.indexOf(n) < 0; }).map(function (n) { return { name: n }; });
