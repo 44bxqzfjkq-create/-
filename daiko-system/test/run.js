@@ -685,13 +685,16 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(lineCalls(env, "reply").length, r0, "担当者待ちになってすぐなのに「確認中」を送った（チャット中に割り込む）");
     assert.ok(discordCalls(env).length > d, "担当者に知らせていない");
     assert.ok(discordCalls(env).pop().body.content.indexOf("いつ連絡もらえますか") >= 0);
-    // 30分たってもまだ担当者待ち → 1回だけ「確認中」。続けて送られても、また30分は黙る
+    // 30分たってもまだ担当者待ち（自動のお知らせはもう送った）→ すぐには返事をせず、また15分後の予約をする
+    delete env.docStore["staffdue_U7"];
     env.docStore["hold_U7"] = String(Date.now() - 31 * 60000);
     handle("U7", "まだですか");
-    assert.ok(lastReply().indexOf("担当者が確認中") >= 0, lastReply());
     const r1 = lineCalls(env, "reply").length;
+    assert.strictEqual(r1, r0, "担当者待ちなのに、すぐ返事をした");
+    assert.ok(env.docStore["staffdue_U7"], "また15分後の予約をしていない");
+    assert.ok(discordCalls(env).pop().body.content.indexOf("page=claim") >= 0, "「今から対応する」のリンクがない");
     handle("U7", "おーい");
-    assert.strictEqual(lineCalls(env, "reply").length, r1, "30分たっていないのに、また「確認中」を送った");
+    assert.strictEqual(lineCalls(env, "reply").length, r1);
     // チャット中：20分おきにやり取りが続いても、一度も割り込まない
     for (let i = 0; i < 4; i++) { env.docStore["hold_U7"] = String(Date.now() - 20 * 60000); handle("U7", "はい" + i); }
     assert.strictEqual(lineCalls(env, "reply").length, r1, "チャット中に「確認中」が割り込んだ");

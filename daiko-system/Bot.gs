@@ -28,8 +28,7 @@ var BOT = {
   NO_LINK_REPLY: "🔗 まだご注文とLINEが\nつながっていません。\n\n注文フォームの完了画面の\n「LINEで受付を完了する」\nボタンから送ってください🙏",
   DONE_REPLY: "🎉 確認できました！\nありがとうございます🙌\n\n✅ これで完了です！",
   THANKS_REPLY: "😊 こちらこそ\nありがとうございます！\n\n気になることがあれば\nお気軽にどうぞ💬",
-  HOLD_REPLY: "⏳ お待たせしています\n担当者が確認中です🙏\n順番にご連絡しますので\nもう少しお待ちください",
-  HOLD_SILENT_MINUTES: 30, // 担当者待ちのお客さんが、この時間あいだを空けて送ってきたときだけ「確認中です」を送る
+  HOLD_SILENT_MINUTES: 30, // 担当者待ちのお客さんが、この時間あいだを空けて送ってきたら、また「15分後に自動で連絡」の予約をする
   REVIEW_THANKS: "⭐ 感想ありがとう\nございます！\n\nとても励みになります😊\nまたいつでも\nお待ちしております",
   SOURCE_WELCOME: "👋 ありがとうございます！\n\n📱 下のメニューから\nご注文・ご相談が\nできます😊",
   SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
@@ -674,13 +673,10 @@ function handleTextMessage(userId, replyToken, rawText) {
     return;
   }
   // 6. 担当者が対応中のお客さん：ボットは口を挟まず、担当者に知らせる
-  //    「確認中です」は、お客さんが30分以上待たされたあとに送ってきたときだけ。
+  //    すぐには返事をしない。30分以上あいだを空けて送ってきたら、また「15分あなたが来なければ自動で送る」の予約をする。
   //    やり取りが続いている間（チャット中）は、お客さんが送るたびに時計が0に戻るので、割り込まない
   if (rec.status === "担当者待ち") {
-    if (holdReplyDue(userId)) {
-      lineReply(replyToken, BOT.HOLD_REPLY);
-      addHistory(userId, text, BOT.HOLD_REPLY);
-    }
+    if (holdReplyDue(userId) && !pendingStaffNotice(userId)) scheduleStaffNotice(userId);
     startHoldClock(userId);
     upsertLineRecord(userId, name, {});
     if (staffPingAllowed(userId)) notifyStaff(name, orders, text, "担当者待ちのお客さんから、続けてメッセージが届きました（10分に1回だけ知らせます）", userId);
@@ -723,7 +719,7 @@ function aiAllowed(userId) {
   return true;
 }
 
-/** 「確認中です」を送る時計（担当者待ちになった時・お客さんが送ってきた時・管理ページから返信した時に、0に戻す）*/
+/** 担当者待ちの時計（担当者待ちになった時・お客さんが送ってきた時・管理ページから返信した時に、0に戻す）*/
 function startHoldClock(userId) { PropertiesService.getDocumentProperties().setProperty("hold_" + userId, String(Date.now())); }
 function holdReplyDue(userId) {
   var t = Number(PropertiesService.getDocumentProperties().getProperty("hold_" + userId) || 0);
@@ -888,7 +884,7 @@ function adminSendLineInquiry(key, uid, text) {
   if (uid === "TEST_USER") return { ok: false, reason: "テスト用の行には送れません。" };
   if (!linePush(String(uid), text)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
   try { ticketNoteUser(String(uid), "📤 管理ページからLINEを送りました：\n" + clip(text, 500)); } catch (e) {}
-  startHoldClock(String(uid)); // あなたが返信した → そこから30分は「確認中です」を出さない
+  startHoldClock(String(uid)); // あなたが返信した → そこから30分は自動の連絡の予約をしない
   cancelStaffNotice(String(uid)); // あなたが来た → 「担当者から連絡します」の自動メッセージは送らない
   return { ok: true };
 }
@@ -1814,7 +1810,7 @@ function pollTicketReplies() {
       if (linePush(userId, wrapForPhone(text, BOT.LINE_WIDTH))) { // スマホで変なところで折り返さないように
         sent++;
         discordApi("/channels/" + thread + "/messages/" + m.id + "/reactions/" + encodeURIComponent("✅") + "/@me", "put");
-        startHoldClock(userId);   // あなたが返事した → 30分は「確認中です」を出さない
+        startHoldClock(userId);   // あなたが返事した → 30分は自動の連絡の予約をしない
         cancelStaffNotice(userId); // 「担当者から連絡します」の自動メッセージも止める
         addHistory(userId, "（担当者の返事）", clip(text, 500));
       } else {
