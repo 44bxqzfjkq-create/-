@@ -1352,7 +1352,8 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
   const by = {}; Array.from(r).forEach(x => { by[x.key] = x; });
   assert.strictEqual(by.DISCORD_NORMAL.ok, true); assert.strictEqual(by.DISCORD_MANAGER.ok, true);
   assert.strictEqual(by.DISCORD_PRIORITY.ok, false); assert.ok(by.DISCORD_PRIORITY.why.indexOf("ウェブフックURLではない") >= 0);
-  assert.strictEqual(Object.keys(by).length, 3, "使わなくなった係のチャンネルまで確かめている");
+  assert.deepStrictEqual(Object.keys(by).sort(), ["DISCORD_INFO", "DISCORD_MANAGER", "DISCORD_NORMAL", "DISCORD_PRIORITY", "DISCORD_STAFF"], "使わなくなった係のチャンネルまで確かめている");
+  assert.strictEqual(by.DISCORD_STAFF.ok, false); assert.ok(by.DISCORD_STAFF.why.indexOf("★") < 0, "なくてもいいチャンネルを★で注意した");
   const sent = discordCalls(env);
   assert.strictEqual(sent.length, 2, "入っていない／おかしいURLに送った");
   assert.ok(sent.some(c => c.body.content.indexOf("AI店長") >= 0));

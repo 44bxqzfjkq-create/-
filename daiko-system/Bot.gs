@@ -1283,7 +1283,7 @@ var DISCORD_CHANNELS = [
 function testDiscord() {
   var results = DISCORD_CHANNELS.map(function (ch) {
     var url = prop(ch.key);
-    if (!url) return { key: ch.key, ok: false, why: ch.must ? "★ まだ入っていません" : "入っていません（通常チャンネルに届きます）" };
+    if (!url) return { key: ch.key, ok: false, why: ch.must ? "★ まだ入っていません" : "入っていません（ほかのチャンネルに届きます）" };
     if (!/^https:\/\/(discord\.com|discordapp\.com|discord\.test)\/api\/webhooks\//.test(url)) return { key: ch.key, ok: false, why: "★ DiscordのウェブフックURLではないようです" };
     var code = 0;
     try {
