@@ -599,8 +599,7 @@ function notifyStaff(name, orders, text, reason, userId) {
       (ticketBot() ? "\n\n✍️ このチケットに返事を書くと、お客さんのLINEに届きます（「#」で始めるとメモ）"
                    : "\n\n✍️ 返事は、LINE公式アカウントのチャットか管理ページから送ってください"));
   }
-  notifyAdmin((BOT_DRY_RUN ? "【テスト】" : "") + "🙋 担当者の対応が必要です\nお客さん: " + noMention(name) +
-    (no ? "\n受付番号: " + no : "") + "\n理由: " + reason +
+  notifyStaffChannel(staffHeader(name, no) + "\n" + (BOT_DRY_RUN ? "【テスト】" : "") + "🙋 担当者の対応が必要です\n理由: " + reason +
     "\nメッセージ: " + safeForLog(text) + "\n" + (ticket ? "🎫 " + ticketUrl(ticket.thread) : appUrl() + "?page=admin") + claim);
 }
 
@@ -1523,7 +1522,7 @@ function handleBudget(userId, replyToken, name, text, orders) {
   lineReply(replyToken, reply);
   addHistory(userId, text, reply);
   upsertLineRecord(userId, name, {});
-  if (staffPingAllowed(userId)) notifyAdmin("💰 予算の相談がありました（値引きはせず、予算の中でできるメニューを案内しました）\nお客さん: " + noMention(name) + "\nメッセージ: " + safeForLog(text));
+  if (staffPingAllowed(userId)) notifyStaffChannel(staffHeader(name) + "\n💰 予算の相談がありました（値引きはせず、予算の中でできるメニューを案内しました）\nメッセージ: " + safeForLog(text));
 }
 
 // ===================================================================
@@ -1591,7 +1590,7 @@ function sendDueStaffNotices() {
       sent++;
       try { ticketNoteUser(uid, "⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、お客さんに「担当者から連絡します」を送りました"); } catch (e) {}
       var rec = getLineRecord(uid);
-      notifyAdmin("⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、" + noMention(rec.name || "お客さん") + "さんに「担当者から連絡します」を送りました。返事をお願いします🙏\n" + appUrl() + "?page=admin");
+      notifyStaffChannel(staffHeader(rec.name, rec.receiptNo) + "\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、" + noMention(rec.name || "お客さん") + "さんに「担当者から連絡します」を送りました。返事をお願いします🙏\n" + appUrl() + "?page=admin");
     }
   });
   return sent;

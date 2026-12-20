@@ -260,7 +260,6 @@ function savePhotoToDrive(image, receiptNo) {
 function discordUrl(isPriority) {
   return prop(isPriority ? "DISCORD_PRIORITY" : "DISCORD_NORMAL");
 }
-function discordText(text) { discordSend(discordUrl(false), text); }
 
 /** 指定のWebhookに送る（長い文章は、行の切れ目で1900文字ずつに分けて送る）*/
 function discordSend(url, text) {
@@ -279,8 +278,12 @@ function discordSend(url, text) {
     } catch (e) { Logger.log("Discord送信失敗: " + e); }
   });
 }
-/** 管理者への連絡（Discord） */
-function notifyAdmin(text) { discordText(text); }
+/** 管理者への連絡（Discordの「お知らせ」。なければ通常依頼）。通常・優先依頼のチャンネルには、新しい注文だけを送る */
+function notifyAdmin(text) { discordSend(prop("DISCORD_INFO") || discordUrl(false), text); }
+/** あなたの返事が必要なもの（Discordの「お客さん対応」。なければお知らせ → 通常依頼）*/
+function notifyStaffChannel(text) { discordSend(prop("DISCORD_STAFF") || prop("DISCORD_INFO") || discordUrl(false), text); }
+/** 「お客さん対応」で、誰のことかがひと目でわかる見出し */
+function staffHeader(name, receiptNo) { return "━━━━━━━━━━━━\n👤 **" + noMention(name || "お客さん") + "**" + (receiptNo ? "｜" + receiptNo : ""); }
 
 function notifyDiscord(record, row) {
   if (ticketEnabled() && openTicket(record, row)) return; // 注文チケットが使えるときは、チケットを開く
@@ -836,7 +839,7 @@ function setup() {
 /** 秘密の設定がそろっているか確認します（中身は表示しません）*/
 function checkSecrets() {
   var need = ["LINE_TOKEN", "CLAUDE_API_KEY", "WEBHOOK_KEY", "ADMIN_KEY", "WORKER_KEY", "DISCORD_NORMAL", "DISCORD_PRIORITY", "LINE_BASIC_ID"];
-  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_MANAGER", "DISCORD_TICKET_WEBHOOK", "DISCORD_BOT_TOKEN", "DISCORD_TICKET_FORUM", "PAST_DONE_COUNT", "GALLERY_URL"];
+  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_STAFF", "DISCORD_INFO", "DISCORD_MANAGER", "DISCORD_TICKET_WEBHOOK", "DISCORD_BOT_TOKEN", "DISCORD_TICKET_FORUM", "PAST_DONE_COUNT", "GALLERY_URL"];
   var missing = 0;
   need.forEach(function (n) { var ok = !!prop(n); if (!ok) missing++; Logger.log((ok ? "OK    " : "未設定 ") + n); });
   optional.forEach(function (n) { Logger.log((prop(n) ? "設定あり " : "（なし）  ") + n + "  ※必要なときだけ"); });

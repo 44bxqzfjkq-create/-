@@ -1852,6 +1852,25 @@ test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数�
   });
 }
 
+// ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
+test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
+  const U = "U" + "f".repeat(32);
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "さぶろう", amount: 300, contact: "ch@x.com:pw1234", note: "", image: IMG });
+  env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt1", o.lineText);
+  env.aiQueue.push({ text: JSON.stringify({ reply: "すみません", need_staff: true, summary: "返金" }) });
+  env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt2", "返金してほしいです");
+  env.run("dailySummary")();
+  const to = (u) => discordCalls(env).filter(c => c.url.split("?")[0] === u);
+  const normal = to("https://discord.test/normal");
+  assert.ok(normal.length >= 1 && normal.every(c => c.body.embeds), "通常依頼に注文以外が入った: " + JSON.stringify(normal.map(c => c.body.content)));
+  const staff = to("https://discord.test/staff").map(c => c.body.content).join("\n");
+  assert.ok(staff.indexOf("👤 **") >= 0 && staff.indexOf(o.receiptNo) >= 0 && staff.indexOf("担当者の対応が必要です") >= 0, staff);
+  const info = to("https://discord.test/info").map(c => c.body.content).join("\n");
+  assert.ok(info.indexOf("LINEとつながりました") >= 0 && info.indexOf("昨日のまとめ") >= 0, info);
+  assert.ok(staff.indexOf("昨日のまとめ") < 0 && info.indexOf("担当者の対応が必要です") < 0);
+});
+
 // ---------------- 7. 通し：TikTokから来たお客さんが注文して、友だちを紹介するまで ----------------
 test("通し：友だち追加→TikTokのリンク→料金・流れ→注文→代行→納品→完了→口コミ→紹介→予算の相談→担当者行き→朝礼", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { LINE_BASIC_ID: "@073vyqri" })); env.run("setup")();
