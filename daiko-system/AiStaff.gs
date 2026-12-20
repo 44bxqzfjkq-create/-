@@ -14,9 +14,8 @@
  *   - 「AI店長メモ」シートのB2に、来週の予定（新ツム・イベントなど）を書くと、広報係がそれに合わせます
  *   - 広報係は毎月1日と15日に、ツムツムの予定（ガチャ・イベント）をネットで調べて「ツムツム予定」シートにまとめます
  *     （今すぐ調べるときは、関数 monthlyTsumSchedule を ▷実行）
- *   - 係ごとにDiscordのチャンネルを分けるときは、スクリプト プロパティに
- *     DISCORD_MANAGER（店長）・DISCORD_ANALYST（分析係）・DISCORD_IMPROVER（改善係）・DISCORD_PROMOTER（広報係）
- *     の名前で、それぞれのWebhook URLを入れます（入れていない係は、通常チャンネルに届きます）
+ *   - Discordに届くのは店長の1通だけ（DISCORD_MANAGER があればそのチャンネル、なければ通常チャンネル）。
+ *     分析係・改善係・広報係のくわしい報告は「AI朝礼」シートに残ります
  */
 
 var STAFF = {
@@ -345,10 +344,9 @@ function weeklyMeeting() {
     "📚 改善係より\n" + improver + "\n\n※マニュアルを変えるときは、内容を確認してから Manual.gs に足してください",
     "📣 広報係より\n" + promoter + "\n\n※投稿・送信する前に、内容を確認してください"
   ];
-  // 係ごとのチャンネル（スクリプト プロパティ）に送る。設定がなければ、いつもの通常チャンネルへ
-  ["DISCORD_MANAGER", "DISCORD_ANALYST", "DISCORD_IMPROVER", "DISCORD_PROMOTER"].forEach(function (name, i) {
-    discordSend(prop(name) || discordUrl(false), noMention(parts[i]));
-  });
+  // Discordには店長の1通だけ（数字・来た場所の成績・今週やること）。分析・改善・広報のくわしい報告は「AI朝礼」シートに残す
+  discordSend(prop("DISCORD_MANAGER") || discordUrl(false), noMention(parts[0] + (src ? "\n\n" + formatSourceStats(src) : "") +
+    "\n\n📒 分析・改善・広報のくわしい報告は、スプレッドシートの「" + STAFF.REPORT_SHEET + "」シートにあります"));
   saveReport(now, parts.join("\n\n━━━━━━━━━━\n\n"));
   return parts;
 }
@@ -464,13 +462,13 @@ function monthlyTsumSchedule() {
   try { result = callClaudeWithSearch(system, user); }
   catch (e) {
     var msg = String(e && e.message ? e.message : e);
-    discordSend(prop("DISCORD_PROMOTER") || discordUrl(false), "📅 ツムツムの予定を調べられませんでした。\n" +
+    discordSend(prop("DISCORD_MANAGER") || discordUrl(false), "📅 ツムツムの予定を調べられませんでした。\n" +
       (/web search|not enabled/i.test(msg) ? "Claude Console の設定で、ネット検索（Web search）が止められている可能性があります。" : "理由：" + clip(msg, 200)));
     return null;
   }
   var items = parseSchedule(result.text);
   if (!items || !items.length) {
-    discordSend(prop("DISCORD_PROMOTER") || discordUrl(false), "📅 ツムツムの予定を、うまくまとめられませんでした（シートは前のままです）。\nAIの返事：\n" + clip(result.text, 1500));
+    discordSend(prop("DISCORD_MANAGER") || discordUrl(false), "📅 ツムツムの予定を、うまくまとめられませんでした（シートは前のままです）。\nAIの返事：\n" + clip(result.text, 1500));
     return null;
   }
   var sh = scheduleSheet(), last = sh.getLastRow();
@@ -481,7 +479,7 @@ function monthlyTsumSchedule() {
   var lines = items.map(function (x) {
     return "・" + x.start.slice(5) + (x.end ? "〜" + x.end.slice(5) : "") + "　" + x.title + (x.detail ? "（" + x.detail + "）" : "") + "\n　" + x.source;
   });
-  discordSend(prop("DISCORD_PROMOTER") || discordUrl(false), noMention(
+  discordSend(prop("DISCORD_MANAGER") || discordUrl(false), noMention(
     "📅 これからのツムツムの予定（広報係がネットで調べました）\n※AIの調べものです。投稿や一斉送信の前に、公式の告知で確認してください\n\n" + lines.join("\n")));
   return items;
 }

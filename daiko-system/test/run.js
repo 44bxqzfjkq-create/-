@@ -1030,8 +1030,8 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(log.indexOf("返金してほしいです") >= 0);
     assert.ok(log.indexOf("Secret123x") < 0, "パスワードが記録された");
   });
-  test("朝礼：数字＋4人のAIスタッフの報告が、Discordに届いてシートにも残る", () => {
-    const env = mkEnv(); seed(env);
+  test("朝礼：4人のAIスタッフが報告を作り、Discordには店長の1通だけ届く（くわしい報告はシートに残る）", () => {
+    const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_MANAGER: "https://discord.test/mgr" })); env.run("setup")(); seed(env);
     env.run("notifyStaff")("花子", [], "PayPay以外で払えますか", "マニュアルにない内容");
     env.sheets["AI店長メモ"].getRange(2, 2).setValue("11/10 新ツム追加");
     ["✅ 注文が増えた", "❓ よくある質問：支払い方法", "🐦 Xの投稿案", "📝 今週やること\n1. 支払い方法を足す"].forEach(t => env.aiQueue.push({ text: t }));
@@ -1043,27 +1043,24 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(calls[1].body.messages[0].content.indexOf("PayPay以外で払えますか") >= 0, "改善係に担当者行きの質問が渡っていない");
     assert.ok(calls[2].body.messages[0].content.indexOf("11/10 新ツム追加") >= 0, "広報係にメモが渡っていない");
     assert.ok(calls[3].body.messages[0].content.indexOf("🐦 Xの投稿案") >= 0, "店長にスタッフの報告が渡っていない");
-    const msgs = discordCalls(env).slice(d).map(c => c.body.content);
-    assert.strictEqual(msgs.length, 4);
-    assert.ok(msgs[0].indexOf("今週の朝礼") >= 0 && msgs[0].indexOf("注文：3件") >= 0 && msgs[0].indexOf("今週やること") >= 0, msgs[0]);
-    assert.ok(msgs[1].indexOf("分析係") >= 0 && msgs[2].indexOf("改善係") >= 0 && msgs[3].indexOf("広報係") >= 0);
-    assert.ok(JSON.stringify(env.sheets["AI朝礼"].data).indexOf("今週の朝礼") >= 0, "シートに残っていない");
+    const msgs = discordCalls(env).slice(d);
+    assert.strictEqual(msgs.length, 1, "店長以外の報告もDiscordに送った");
+    assert.strictEqual(msgs[0].url, "https://discord.test/mgr");
+    const m = msgs[0].body.content;
+    assert.ok(m.indexOf("今週の朝礼") >= 0 && m.indexOf("注文：3件") >= 0 && m.indexOf("今週やること") >= 0 && m.indexOf("来た場所ごとの成績") >= 0 && m.indexOf("AI朝礼") >= 0, m);
+    const sheet = JSON.stringify(env.sheets["AI朝礼"].data);
+    assert.ok(sheet.indexOf("今週の朝礼") >= 0 && sheet.indexOf("Xの投稿案") >= 0 && sheet.indexOf("支払い方法") >= 0, "くわしい報告がシートに残っていない");
   });
-  test("朝礼：係ごとのチャンネルを設定すると、それぞれに届く／長い報告は分けて送る", () => {
-    const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_MANAGER: "https://discord.test/mgr", DISCORD_ANALYST: "https://discord.test/ana",
-      DISCORD_IMPROVER: "https://discord.test/imp", DISCORD_PROMOTER: "https://discord.test/pro" }));
-    env.run("setup")(); seed(env);
+  test("朝礼：店長のチャンネルがなければ通常チャンネルへ／長い報告は分けて送る", () => {
+    const env = mkEnv(); seed(env);
     env.run("notifyStaff")("花子", [], "質問です", "テスト");
-    ["分析", "改善", ("広報の長い案\n").repeat(300), "やること"].forEach(t => env.aiQueue.push({ text: t }));
+    ["分析", "改善", "広報", ("やること\n").repeat(400)].forEach(t => env.aiQueue.push({ text: t }));
+    const d = discordCalls(env).length;
     env.run("weeklyMeeting")();
-    const to = (u) => discordCalls(env).filter(c => c.url === u).map(c => c.body.content);
-    assert.ok(to("https://discord.test/mgr")[0].indexOf("今週の朝礼") >= 0);
-    assert.ok(to("https://discord.test/ana")[0].indexOf("分析係") >= 0);
-    assert.ok(to("https://discord.test/imp")[0].indexOf("改善係") >= 0);
-    const pro = to("https://discord.test/pro");
-    assert.ok(pro.length >= 2, "長い報告が分かれていない");
-    pro.forEach(c => assert.ok(c.length <= 1900));
-    assert.strictEqual(pro.join("\n").split("広報の長い案").length - 1, 300, "分けたときに文章が欠けた");
+    const msgs = discordCalls(env).slice(d).map(c => c.body.content);
+    assert.ok(msgs.length >= 2, "長い報告が分かれていない");
+    msgs.forEach(c => assert.ok(c.length <= 1900));
+    assert.strictEqual(msgs.join("\n").split("やること").length - 1, 400, "分けたときに文章が欠けた");
   });
   test("朝礼：担当者行きがなければ、改善係はAIを使わない／AIが失敗しても数字は届く", () => {
     const env = mkEnv(); seed(env);
@@ -1073,7 +1070,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(aiCalls(env).length, 3, "改善係がAIを呼んだ");
     const msgs = discordCalls(env).slice(d).map(c => c.body.content);
     assert.ok(msgs[0].indexOf("注文：3件") >= 0 && msgs[0].indexOf("AIが作れませんでした") >= 0, msgs[0]);
-    assert.ok(msgs[2].indexOf("担当者行きになった質問はありませんでした") >= 0);
+    assert.ok(JSON.stringify(env.sheets["AI朝礼"].data).indexOf("担当者行きになった質問はありませんでした") >= 0);
   });
 }
 
@@ -1092,8 +1089,8 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const env = mk();
     assert.strictEqual(env.triggers.filter(t => t === "monthlyTsumSchedule").length, 2);
   });
-  test("予定を調べて、シートとDiscord（広報係）に入れる／出典のないものは捨てる", () => {
-    const env = mk({ DISCORD_PROMOTER: "https://discord.test/pro" });
+  test("予定を調べて、シートとDiscord（AI店長）に入れる／出典のないものは捨てる", () => {
+    const env = mk({ DISCORD_MANAGER: "https://discord.test/pro" });
     env.aiQueue.push(answer([
       { start: day(3), end: day(20), title: "新ツム登場", detail: "〇〇ツム", source: "https://official.example/news" },
       { start: day(1), end: "", title: "セレクトBOX更新", detail: "", source: "https://site.example/a" },
@@ -1333,13 +1330,13 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
 
 // ---------------- 5f. Discordのテスト ----------------
 test("Discordのテスト：入っているチャンネルにだけ送り、入っていない・おかしいURLを教える", () => {
-  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_MANAGER: "https://discord.test/api/webhooks/1/a", DISCORD_ANALYST: "https://example.com/x",
-    DISCORD_NORMAL: "https://discord.test/api/webhooks/2/b", DISCORD_PRIORITY: "" }));
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_MANAGER: "https://discord.test/api/webhooks/1/a",
+    DISCORD_NORMAL: "https://discord.test/api/webhooks/2/b", DISCORD_PRIORITY: "https://example.com/x" }));
   const r = env.run("testDiscord")();
   const by = {}; Array.from(r).forEach(x => { by[x.key] = x; });
   assert.strictEqual(by.DISCORD_NORMAL.ok, true); assert.strictEqual(by.DISCORD_MANAGER.ok, true);
-  assert.strictEqual(by.DISCORD_PRIORITY.ok, false); assert.ok(by.DISCORD_PRIORITY.why.indexOf("まだ") >= 0);
-  assert.strictEqual(by.DISCORD_ANALYST.ok, false);
+  assert.strictEqual(by.DISCORD_PRIORITY.ok, false); assert.ok(by.DISCORD_PRIORITY.why.indexOf("ウェブフックURLではない") >= 0);
+  assert.strictEqual(Object.keys(by).length, 3, "使わなくなった係のチャンネルまで確かめている");
   const sent = discordCalls(env);
   assert.strictEqual(sent.length, 2, "入っていない／おかしいURLに送った");
   assert.ok(sent.some(c => c.body.content.indexOf("AI店長") >= 0));
@@ -1565,7 +1562,7 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.ok(analystIn.indexOf("【来た場所ごとの成績】") >= 0 && analystIn.indexOf("【注文の一覧") >= 0, analystIn);
     assert.ok(aiCalls(env)[0].body.system[0].text.indexOf("人によって料金を変える提案はしません") >= 0);
     const msgs = discordCalls(env).slice(d).map(c => c.body.content);
-    assert.ok(msgs[1].indexOf("🎯 来た場所ごとの成績") >= 0 && msgs[1].indexOf("紹介マンさん 2人") >= 0, msgs[1]);
+    assert.ok(msgs[0].indexOf("🎯 来た場所ごとの成績") >= 0 && msgs[0].indexOf("紹介マンさん 2人") >= 0, msgs[0]);
   });
 }
 

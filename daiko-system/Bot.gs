@@ -1271,16 +1271,13 @@ function setupRichMenu() {
 }
 
 // ===================================================================
-// Discordのテスト：6つのチャンネルに「テスト」を送って、届くか確かめる
+// Discordのテスト：チャンネルに「テスト」を送って、届くか確かめる
 // ===================================================================
 // 使い方：関数 testDiscord を選んで ▷実行 → 実行ログに、チャンネルごとの結果が出る
 var DISCORD_CHANNELS = [
   { key: "DISCORD_NORMAL", name: "通常（ふつうの注文・お知らせ）", must: true },
   { key: "DISCORD_PRIORITY", name: "優先（優先権つきの注文）", must: true },
-  { key: "DISCORD_MANAGER", name: "AI店長" },
-  { key: "DISCORD_ANALYST", name: "分析係" },
-  { key: "DISCORD_IMPROVER", name: "改善係" },
-  { key: "DISCORD_PROMOTER", name: "広報係" }
+  { key: "DISCORD_MANAGER", name: "AI店長（毎週の朝礼・ツムツムの予定）" }
 ];
 
 function testDiscord() {

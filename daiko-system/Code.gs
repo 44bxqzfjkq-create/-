@@ -836,7 +836,7 @@ function setup() {
 /** 秘密の設定がそろっているか確認します（中身は表示しません）*/
 function checkSecrets() {
   var need = ["LINE_TOKEN", "CLAUDE_API_KEY", "WEBHOOK_KEY", "ADMIN_KEY", "WORKER_KEY", "DISCORD_NORMAL", "DISCORD_PRIORITY", "LINE_BASIC_ID"];
-  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_MANAGER", "DISCORD_ANALYST", "DISCORD_IMPROVER", "DISCORD_PROMOTER", "PAST_DONE_COUNT", "GALLERY_URL"];
+  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_MANAGER", "DISCORD_BOT_TOKEN", "DISCORD_TICKET_FORUM", "PAST_DONE_COUNT", "GALLERY_URL"];
   var missing = 0;
   need.forEach(function (n) { var ok = !!prop(n); if (!ok) missing++; Logger.log((ok ? "OK    " : "未設定 ") + n); });
   optional.forEach(function (n) { Logger.log((prop(n) ? "設定あり " : "（なし）  ") + n + "  ※必要なときだけ"); });
