@@ -595,9 +595,10 @@ function notifyStaff(name, orders, text, reason, userId) {
   try { ticket = userId && !BOT_DRY_RUN ? activeTicket(userId) : null; } catch (e) {}
   var claim = pending ? "\n\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たっても対応しなければ、お客さんに「担当者から連絡します」を自動で送ります" +
     "\n💬 今から対応するならタップ（自動のメッセージを止める）\n<" + appUrl() + "?page=claim&t=" + pending.token + ">" : "";
-  if (ticket) { // チケットがあれば、くわしい内容はチケットに。返事もチケットに書けばLINEに届く
+  if (ticket) { // チケットがあれば、くわしい内容はチケットに
     ticketPost(ticket.thread, "🙋 担当者の対応が必要です\n理由: " + reason + "\nメッセージ: " + safeForLog(text) + claim +
-      "\n\n✍️ このチケットに返事を書くと、お客さんのLINEに届きます（「#」で始めるとメモ）");
+      (ticketBot() ? "\n\n✍️ このチケットに返事を書くと、お客さんのLINEに届きます（「#」で始めるとメモ）"
+                   : "\n\n✍️ 返事は、LINE公式アカウントのチャットか管理ページから送ってください"));
   }
   notifyAdmin((BOT_DRY_RUN ? "【テスト】" : "") + "🙋 担当者の対応が必要です\nお客さん: " + noMention(name) +
     (no ? "\n受付番号: " + no : "") + "\n理由: " + reason +
@@ -1617,8 +1618,12 @@ function ensureStaffNoticeTrigger() {
 // 新しい注文が入るとチケット（フォーラムの投稿）が開き、その注文のこと（状態・お客さんのLINE・担当者行き）が
 // 全部その中に入る。完了すると、ラベルが「完了」になって閉じる（カギがかかる）。
 // チケットの中であなたが書いた文は、5分以内にお客さんのLINEに届く（「#」で始めるとメモになり、送られない）。
-// 必要なスクリプト プロパティ：DISCORD_BOT_TOKEN（ボットのトークン）・DISCORD_TICKET_FORUM（フォーラムのチャンネルID）
-// 準備の関数：ticketInviteLink（ボットをサーバーに入れるリンクを出す）→ setupTickets（ラベルを作る）
+// 2つのやり方がある：
+//  ・ウェブフック版（DISCORD_TICKET_WEBHOOK＝フォーラムで作ったウェブフックのURL）… チケットが開いて、中に全部入る。
+//    ラベルの付け替え・カギ・チケットに書いた返事をLINEへ、はできない（DiscordがGoogleからのボットの通信を止めているため）。
+//    完了したチケットは、しばらく動きがないとDiscordが自動でしまう。
+//  ・ボット版（DISCORD_BOT_TOKEN・DISCORD_TICKET_FORUM）… 全部できるが、今はGoogleから使えない。
+// 準備の関数：setupTickets（ウェブフック版はテストのチケットを1つ開く）
 var TICKET = {
   API: "https://discord.com/api/v10",
   TAGS: ["未対応", "代行中", "再入力待ち", "納品済", "完了", "優先"],
@@ -1626,7 +1631,22 @@ var TICKET = {
   // ボットに必要な権限：チャンネルを見る・送る・埋め込み・履歴・リアクション・チャンネル管理（ラベル作成）・スレッド管理/作成/送信
   PERMISSIONS: "326417599568"
 };
-function ticketEnabled() { return !!(prop("DISCORD_BOT_TOKEN") && prop("DISCORD_TICKET_FORUM")); }
+function ticketHook() { return prop("DISCORD_TICKET_WEBHOOK"); }
+function ticketEnabled() { return !!(ticketHook() || (prop("DISCORD_BOT_TOKEN") && prop("DISCORD_TICKET_FORUM"))); }
+/** ボット版で動いているか（ウェブフック版が設定されていれば、そちらを使う）*/
+function ticketBot() { return !ticketHook() && ticketEnabled(); }
+
+/** フォーラムのウェブフックに送る（body がなければ、ウェブフックの情報を読む）*/
+function hookApi(query, body) {
+  var opts = { method: body ? "post" : "get", muteHttpExceptions: true };
+  if (body) { opts.contentType = "application/json"; opts.payload = JSON.stringify(body); }
+  try {
+    var res = UrlFetchApp.fetch(ticketHook() + query, opts), code = res.getResponseCode(), text = res.getContentText(), data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) {}
+    if (code >= 400) Logger.log("Discordの返事 " + code + "：" + clip(text, 300));
+    return { code: code, data: data, ok: code >= 200 && code < 300, text: text };
+  } catch (e) { Logger.log("Discord送信失敗: " + e); return { code: 0, data: null, ok: false, text: "" }; }
+}
 
 function discordApi(path, method, body) {
   // Discordは、ボットの通信に「DiscordBot (URL, バージョン)」の形の名乗り（User-Agent）を求めている
@@ -1661,7 +1681,8 @@ function ticketInviteLink() {
 
 /** ② フォーラムに「未対応・代行中・…・完了・優先」のラベルを作る（何回実行しても大丈夫）*/
 function setupTickets() {
-  if (!ticketEnabled()) { Logger.log("★ DISCORD_BOT_TOKEN と DISCORD_TICKET_FORUM を入れてください。"); return { ok: false }; }
+  if (ticketHook()) return setupTicketHook();
+  if (!ticketEnabled()) { Logger.log("★ スクリプト プロパティに DISCORD_TICKET_WEBHOOK（フォーラムのウェブフックのURL）を入れてください。"); return { ok: false }; }
   var forumId = prop("DISCORD_TICKET_FORUM");
   var ch = discordApi("/channels/" + forumId);
   if (!ch.ok) { Logger.log("★ フォーラムを開けませんでした：" + discordWhy(ch)); return { ok: false }; }
@@ -1682,6 +1703,15 @@ function setupTickets() {
   Logger.log("✅ チケットの準備ができました。新しい注文から、フォーラムにチケットが開きます。");
   return { ok: true, tags: map };
 }
+function setupTicketHook() {
+  var w = hookApi("", null);
+  if (!w.ok || !w.data) { Logger.log("★ DISCORD_TICKET_WEBHOOK のURLが使えません（" + w.code + "）。ウェブフックのURLをコピーし直してください。"); return { ok: false }; }
+  PropertiesService.getDocumentProperties().setProperty("ticket_guild", String(w.data.guild_id || ""));
+  var t = hookApi("?wait=true", { thread_name: "🧪 テスト（消してOK）", content: "✅ チケットの準備ができました。新しい注文から、ここにチケットが開きます。\nこの投稿は消してOKです。" });
+  if (!t.ok) { Logger.log("★ チケットを開けませんでした。ウェブフックを「注文チケット」（フォーラム）のチャンネルで作ったか確認してください。"); return { ok: false }; }
+  Logger.log("✅ チケットの準備ができました。Discordの「注文チケット」に、テストの投稿ができているか見てください。");
+  return { ok: true, mode: "webhook" };
+}
 function ticketTags(names) {
   var map = {};
   try { map = JSON.parse(PropertiesService.getDocumentProperties().getProperty("ticket_tags") || "{}"); } catch (e) {}
@@ -1697,20 +1727,25 @@ function ticketOfRow(sheet, row) { return String(sheet.getRange(row, TICKET_COL)
 function openTicket(record, row) {
   var priority = isPriorityMenu(record["希望メニュー"]);
   var name = (priority ? "🔴 " : "🆕 ") + record["受付番号"] + "｜" + String(record["依頼者"] || "-") + "｜" + String(record["希望メニュー"] || "");
-  var r = discordApi("/channels/" + prop("DISCORD_TICKET_FORUM") + "/threads", "post", {
-    name: clip(name, 100), auto_archive_duration: 10080,
-    applied_tags: ticketTags(["未対応"].concat(priority ? ["優先"] : [])),
-    message: { embeds: [orderEmbed(record, priority)], allowed_mentions: { parse: [] } }
-  });
-  if (!r.ok || !r.data || !r.data.id) { Logger.log("チケットを開けませんでした: " + r.code); return false; }
-  ordersSheet().getRange(row, TICKET_COL).setValue(String(r.data.id));
+  var r = ticketHook()
+    ? hookApi("?wait=true", { thread_name: clip(name, 100), embeds: [orderEmbed(record, priority)], allowed_mentions: { parse: [] } })
+    : discordApi("/channels/" + prop("DISCORD_TICKET_FORUM") + "/threads", "post", {
+        name: clip(name, 100), auto_archive_duration: 10080,
+        applied_tags: ticketTags(["未対応"].concat(priority ? ["優先"] : [])),
+        message: { embeds: [orderEmbed(record, priority)], allowed_mentions: { parse: [] } }
+      });
+  var id = r.data && (ticketHook() ? r.data.channel_id : r.data.id); // ウェブフックの返事では、投稿（チケット）の番号は channel_id
+  if (!r.ok || !id) { Logger.log("チケットを開けませんでした: " + r.code); return false; }
+  ordersSheet().getRange(row, TICKET_COL).setValue(String(id));
   return true;
 }
 
 /** チケットに書き込む */
 function ticketPost(threadId, text) {
   if (!threadId || !ticketEnabled()) return false;
-  return discordApi("/channels/" + threadId + "/messages", "post", { content: clip(String(text), 1900), allowed_mentions: { parse: [] } }).ok;
+  var msg = { content: clip(String(text), 1900), allowed_mentions: { parse: [] } };
+  if (ticketHook()) return hookApi("?thread_id=" + threadId, msg).ok; // しまわれたチケットも、書き込むと自動で開き直る
+  return discordApi("/channels/" + threadId + "/messages", "post", msg).ok;
 }
 /** 注文のチケットに書く。alsoPing なら通常チャンネルにも（チケットのリンク付きで）知らせる。チケットがなければ通常チャンネルへ */
 function orderNotice(sheet, row, text, alsoPing) {
@@ -1736,10 +1771,11 @@ function ticketNoteUser(userId, text) {
 
 /** 状態が変わった → ラベルを付け替えて書き込む。完了ならカギをかけて閉じる */
 var TICKET_STATUS_TEXT = { "未対応": "📥 未対応に戻しました", "代行中": "🎮 代行中にしました", "再入力待ち": "🔁 再入力待ち（お客さんに入力し直しをお願いしました）",
-  "納品済": "📦 納品しました（お客さんの「OK」か、24時間で自動で完了）", "完了": "✅ 完了しました。このチケットを閉じます" };
+  "納品済": "📦 納品しました（お客さんの「OK」か、24時間で自動で完了）", "完了": "✅ 完了しました" };
 function ticketOnStatus(sheet, row, status) {
   var t = ticketEnabled() ? ticketOfRow(sheet, row) : "";
   if (!t) return;
+  if (ticketHook()) { ticketPost(t, TICKET_STATUS_TEXT[status] || ("📌 " + status)); return; } // ウェブフック版は書き込むだけ
   var tags = ticketTags([status].concat(isPriorityMenu(sheet.getRange(row, col("希望メニュー")).getValue()) ? ["優先"] : []));
   if (status === "完了") {
     ticketPost(t, TICKET_STATUS_TEXT[status]);
@@ -1752,7 +1788,7 @@ function ticketOnStatus(sheet, row, status) {
 
 /** 5分ごと：チケットにあなたが書いた返事を、お客さんのLINEに届ける（「#」で始まる文はメモなので送らない）*/
 function pollTicketReplies() {
-  if (!ticketEnabled()) return 0;
+  if (!ticketBot()) return 0;
   var sheet = ordersSheet(), last = sheet ? sheet.getLastRow() : 0, sent = 0;
   if (last < 2) return 0;
   var store = PropertiesService.getDocumentProperties();

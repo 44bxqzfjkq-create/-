@@ -559,7 +559,7 @@ function adminWipeAll(key, phrase) {
         if (url) { try { UrlFetchApp.fetch(url + "/messages/" + msgId, { method: "delete", muteHttpExceptions: true }); } catch (e) {} }
       }
       var ticket = String(v[i][TICKET_COL - 1] || ""); // 注文チケットも消す
-      if (ticket && ticketEnabled()) { try { discordApi("/channels/" + ticket, "delete"); } catch (e) {} }
+      if (ticket && ticketBot()) { try { discordApi("/channels/" + ticket, "delete"); } catch (e) {} }
     }
     try {
       var it = DriveApp.getFoldersByName(CONFIG.PHOTO_FOLDER_NAME);
@@ -836,7 +836,7 @@ function setup() {
 /** 秘密の設定がそろっているか確認します（中身は表示しません）*/
 function checkSecrets() {
   var need = ["LINE_TOKEN", "CLAUDE_API_KEY", "WEBHOOK_KEY", "ADMIN_KEY", "WORKER_KEY", "DISCORD_NORMAL", "DISCORD_PRIORITY", "LINE_BASIC_ID"];
-  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_MANAGER", "DISCORD_BOT_TOKEN", "DISCORD_TICKET_FORUM", "PAST_DONE_COUNT", "GALLERY_URL"];
+  var optional = ["APP_URL", "TEST_MODE", "TEST_USER_ID", "DISCORD_MANAGER", "DISCORD_TICKET_WEBHOOK", "DISCORD_BOT_TOKEN", "DISCORD_TICKET_FORUM", "PAST_DONE_COUNT", "GALLERY_URL"];
   var missing = 0;
   need.forEach(function (n) { var ok = !!prop(n); if (!ok) missing++; Logger.log((ok ? "OK    " : "未設定 ") + n); });
   optional.forEach(function (n) { Logger.log((prop(n) ? "設定あり " : "（なし）  ") + n + "  ※必要なときだけ"); });

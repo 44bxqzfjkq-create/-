@@ -123,6 +123,16 @@ function makeEnv(props, opts) {
         if (/\/v2\/bot\/richmenu\/list$/.test(url)) return res(200, JSON.stringify({ richmenus: lineQuota.richmenus }));
         if (/\/richmenu\/[^/]+\/content$/.test(url) && lineQuota.uploadFail) return res(lineQuota.uploadFail, "bad image");
         if (/\/v2\/bot\/richmenu\/[^/]+$/.test(url) && opts.method === "delete") { lineQuota.richmenus = lineQuota.richmenus.filter(m => url.slice(-m.richMenuId.length - 1) !== "/" + m.richMenuId); return res(200, "{}"); }
+        if (url.indexOf("discord.test/api/webhooks/9/tk") >= 0) { // フォーラムのウェブフック（チケットのウェブフック版）
+          const D = discord, q = url.split("?")[1] || "";
+          if (D.hookFail) return res(D.hookFail, "{}");
+          if (!body) return res(200, JSON.stringify({ id: "9", guild_id: "G1", channel_id: "FORUM" }));
+          const tid = (/thread_id=(\d+)/.exec(q) || [])[1];
+          if (tid) { const th = D.threads[tid]; if (!th) return res(404, "{}"); th.archived = false; th.messages.push(body); return res(204, ""); }
+          if (!body.thread_name) return res(400, JSON.stringify({ code: 220001 }));
+          const id = String(D.nextId++); D.threads[id] = { id, name: body.thread_name, applied_tags: [], archived: false, locked: false, messages: [body] };
+          return res(200, JSON.stringify({ id, channel_id: id }));
+        }
         if (url.indexOf("discord.com/api/v10") >= 0) {
           const D = discord, p = url.split("/api/v10")[1], m = (opts.method || "get").toLowerCase();
           if (D.fail) return res(D.fail, "{}");
@@ -1783,6 +1793,56 @@ test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数�
     e2.run("submitOrder")({ selected: ["BAN保証"], requester: "花子", amount: 300, contact: "a@b.c:pw", note: "", image: IMG });
     assert.ok(!e2.fetchLog.some(c => c.url.indexOf("discord.com/api") >= 0), "ボットの設定がないのにボットを使った");
     assert.strictEqual(e2.run("pollTicketReplies")(), 0);
+  });
+}
+
+// ---------------- 5k. 注文チケット（ウェブフック版：DiscordがGoogleからのボットを止めているとき） ----------------
+{
+  const U = "U" + "e".repeat(32);
+  const HOOK = "https://discord.test/api/webhooks/9/tk";
+  const mk = (extra) => { const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_TICKET_WEBHOOK: HOOK }, extra || {})); env.run("setup")(); assert.ok(env.run("setupTickets")().ok); return env; };
+  const handle = (env, u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  let seq = 0;
+  const order = (env, menu) => { const o = env.run("submitOrder")({ selected: [menu || "ツムレベルMAX 1体"], requester: "じろう", amount: 300, contact: "h" + (++seq) + "@x.com:pw1234", note: "", image: IMG }); assert.ok(o.ok, JSON.stringify(o)); return o; };
+  const thread = (env) => Object.values(env.discord.threads).pop();
+  const texts = (th) => th.messages.map(m => m.content || "").join("\n");
+
+  test("チケット（ウェブフック版）：準備でテストのチケットが開き、注文→代行→納品→完了まで中に入る。ボットは使わない", () => {
+    const env = mk({ DISCORD_BOT_TOKEN: "BOTTOKEN", DISCORD_TICKET_FORUM: "FORUM" }); // ボットの設定が残っていても、ウェブフック版を使う
+    assert.ok(thread(env).name.indexOf("テスト") >= 0);
+    const o = order(env);
+    const th = thread(env);
+    assert.ok(th.name.indexOf(o.receiptNo) >= 0 && th.name.indexOf("じろう") >= 0, th.name);
+    assert.ok(th.messages[0].embeds[0].fields.some(f => f.value === o.receiptNo));
+    assert.strictEqual(String(env.sheets["受付"].getRange(env.run("findOrderRow")(env.sheets["受付"], o.receiptNo), 18).getValue()), th.id);
+    assert.ok(!env.fetchLog.some(c => c.url.indexOf("discord.test/normal") >= 0 && c.body && c.body.embeds), "チケットがあるのに、通常チャンネルにも注文を送った");
+    handle(env, U, o.lineText);
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+    handle(env, U, "パスワードは Secret123x です");
+    env.aiQueue.push({ text: JSON.stringify({ reply: "すみません🙏", need_staff: true, summary: "返金" }) });
+    handle(env, U, "返金してほしいです");
+    env.run("workerDeliver")("workerpw", o.receiptNo);
+    handle(env, U, "ありがとうございました！");
+    const tx = texts(th);
+    ["LINEとつながりました", "代行中にしました", "担当者の対応が必要です", "LINE公式アカウントのチャット", "納品しました", "完了しました"].forEach(w => assert.ok(tx.indexOf(w) >= 0, w + " がない:\n" + tx));
+    assert.ok(tx.indexOf("このチケットに返事を書くと") < 0, "ウェブフック版なのに、チケットに書けば届くと案内した");
+    assert.ok(tx.indexOf("Secret123x") < 0, "パスワードがチケットに入った");
+    const ping = discordCalls(env).map(c => (c.body && c.body.content) || "").filter(t => t.indexOf("担当者の対応が必要です") >= 0 && t.indexOf("🎫") >= 0).pop();
+    assert.ok(ping && ping.indexOf("https://discord.com/channels/G1/" + th.id) >= 0, ping);
+    assert.ok(!env.fetchLog.some(c => c.url.indexOf("discord.com/api") >= 0), "止められているボットの通信を使った");
+    assert.strictEqual(env.run("pollTicketReplies")(), 0);
+    assert.ok(env.run("adminWipeAll")("adminpw", "すべて削除").ok);
+  });
+  test("チケット（ウェブフック版）：URLが使えなければ準備で知らせる／チケットが開けなければ今までどおり通常チャンネルへ", () => {
+    const bad = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_TICKET_WEBHOOK: HOOK })); bad.run("setup")();
+    bad.discord.hookFail = 404;
+    assert.ok(!bad.run("setupTickets")().ok);
+    assert.ok(bad.logs.join("\n").indexOf("URLが使えません") >= 0, bad.logs.join("\n"));
+    const env = mk();
+    env.discord.hookFail = 500;
+    const d = env.fetchLog.length;
+    order(env);
+    assert.ok(env.fetchLog.slice(d).some(c => c.url.indexOf("discord.test/normal") >= 0 && c.body && c.body.embeds), "チケットが開けないのに、どこにも知らせていない");
   });
 }
 
