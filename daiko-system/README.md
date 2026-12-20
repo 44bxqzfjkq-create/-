@@ -346,8 +346,10 @@ LINEボットは、その間のお客さんからの質問に自動で答えま�
 
 ## 料金表の画像
 
-「料金」と送られたら（メニューの「料金表」ボタンも同じ）、画像＋文章で返します。
-- スクリプト プロパティ `PRICE_IMAGE_URL` に、画像のURL（https で始まる・JPEGかPNG・10MBまで）を入れる
+「料金」「流れ」と送られたら（メニューのボタンも同じ）、**画像＋短い文**で返します。設定はいりません。
+- 画像は `daiko-system/price.jpg`・`daiko-system/flow.jpg`（GitHubに置いたもの）。元は `design/price.html`・`design/flow.html`
+- 別の画像にしたいときは、スクリプト プロパティ `PRICE_IMAGE_URL`・`FLOW_IMAGE_URL` に画像のURL（https で始まる・JPEGかPNG・10MBまで）を入れる
+- ⚠️ GitHubのブランチ名やリポジトリの公開設定を変えると画像が出なくなります。そのときは上のプロパティに別の場所の画像を入れてください
 - 来た場所ごとに画像を変えたいときは `PRICE_IMAGE_TIKTOK`・`PRICE_IMAGE_INSTA`・`PRICE_IMAGE_X` に入れる（入れていない媒体は `PRICE_IMAGE_URL` の画像）
 
 ---

@@ -582,9 +582,9 @@ function handleTextMessage(userId, replyToken, rawText) {
   if (src) {
     recordSource(userId, name, src);
     if (!src.rest) {
-      var welcome = src.wantsPrice ? "👋 ありがとうございます！\n\n" + (matchFixedReply("料金") || BOT.SOURCE_WELCOME) : BOT.SOURCE_WELCOME;
-      if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
       var pimg = src.wantsPrice ? priceImageUrl(userId) : "";
+      var welcome = src.wantsPrice ? "👋 ありがとうございます！\n\n" + (pimg ? PRICE_IMAGE.SHORT : (matchFixedReply("料金") || BOT.SOURCE_WELCOME)) : BOT.SOURCE_WELCOME;
+      if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
       if (pimg) lineReplyWithImage(replyToken, pimg, welcome); else lineReply(replyToken, welcome);
       addHistory(userId, text, src.wantsPrice ? "（料金表を送りました）" : BOT.SOURCE_WELCOME);
       if (src.wantsPrice) markPriceSeen(userId);
@@ -614,8 +614,8 @@ function handleTextMessage(userId, replyToken, rawText) {
   // 4. 決まった返事
   var fixed = matchFixedReply(text);
   if (fixed) {
-    var img = PRICE_IMAGE.KEYS.indexOf(normalizeText(text)) >= 0 ? priceImageUrl(userId) : "";
-    if (img) lineReplyWithImage(replyToken, img, fixed); else lineReply(replyToken, fixed);
+    var img = replyImageFor(text, userId);
+    if (img) lineReplyWithImage(replyToken, img.url, img.short); else lineReply(replyToken, fixed);
     addHistory(userId, text, fixed);
     upsertLineRecord(userId, name, {});
     if (PRICE_IMAGE.KEYS.indexOf(normalizeText(text)) >= 0) markPriceSeen(userId);
@@ -1404,13 +1404,31 @@ function sourceMap() {
 // ===================================================================
 // 料金表の画像（「料金」と送られたら、画像＋文章で返す）
 // ===================================================================
-// 画像のURL（https で始まる、JPEGかPNG・10MBまで）を、スクリプト プロパティ PRICE_IMAGE_URL に入れる
+// ふだんは daiko-system/price.jpg（GitHubに置いた画像）を使う。別の画像にしたいときは、URL（https・JPEGかPNG・10MBまで）を PRICE_IMAGE_URL に入れる
 // 来た場所ごとに画像を変えたいときは PRICE_IMAGE_TIKTOK・PRICE_IMAGE_INSTA・PRICE_IMAGE_X に入れる（入れていない媒体は PRICE_IMAGE_URL）
 var PRICE_IMAGE = {
   KEYS: ["料金"],
-  DEFAULT_URL: "",
-  BY_SOURCE: { "TikTok": "PRICE_IMAGE_TIKTOK", "インスタ": "PRICE_IMAGE_INSTA", "X": "PRICE_IMAGE_X" }
+  DEFAULT_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/price.jpg",
+  BY_SOURCE: { "TikTok": "PRICE_IMAGE_TIKTOK", "インスタ": "PRICE_IMAGE_INSTA", "X": "PRICE_IMAGE_X" },
+  // 画像があるときは、長い文の料金表の代わりに、この短い文をそえる（画像がないときは、今までどおり文の料金表）
+  SHORT: "👆 料金表です！\n\n💡 料金は1つあたりです\n例）ツムレベルMAX 3体\n　→ 300円×3＝900円\n\n➕ オプションは\n　 合計に足してください\n\n🛒 ご注文はメニューの\n「注文する」から！"
 };
+// 「流れ」も画像＋短い文で返す（画像を変えたいときは、スクリプト プロパティ FLOW_IMAGE_URL に入れる）
+var FLOW_IMAGE = {
+  KEYS: ["流れ"],
+  DEFAULT_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/flow.jpg",
+  SHORT: "👆 ご注文の流れです！\n\n📊 進み具合は\n「進捗」と送ると\n確認できます"
+};
+/** 決まった返事に付ける画像（{ url, short }。付けないときは null）*/
+function replyImageFor(text, userId) {
+  var t = normalizeText(text), url = "";
+  if (PRICE_IMAGE.KEYS.indexOf(t) >= 0) { url = priceImageUrl(userId); return url ? { url: url, short: PRICE_IMAGE.SHORT } : null; }
+  if (FLOW_IMAGE.KEYS.indexOf(t) >= 0) {
+    url = prop("FLOW_IMAGE_URL") || FLOW_IMAGE.DEFAULT_URL;
+    return /^https:\/\//.test(url) ? { url: url, short: FLOW_IMAGE.SHORT } : null;
+  }
+  return null;
+}
 function priceImageUrl(userId) {
   var url = "";
   if (userId) {
