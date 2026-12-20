@@ -1273,8 +1273,10 @@ function setupRichMenu() {
 // ===================================================================
 // 使い方：関数 testDiscord を選んで ▷実行 → 実行ログに、チャンネルごとの結果が出る
 var DISCORD_CHANNELS = [
-  { key: "DISCORD_NORMAL", name: "通常（ふつうの注文・お知らせ）", must: true },
-  { key: "DISCORD_PRIORITY", name: "優先（優先権つきの注文）", must: true },
+  { key: "DISCORD_NORMAL", name: "通常依頼（ふつうの注文）", must: true },
+  { key: "DISCORD_PRIORITY", name: "優先依頼（優先権つきの注文）", must: true },
+  { key: "DISCORD_STAFF", name: "お客さん対応（返事が必要なもの）" },
+  { key: "DISCORD_INFO", name: "お知らせ（それ以外）" },
   { key: "DISCORD_MANAGER", name: "AI店長（毎週の朝礼・ツムツムの予定）" }
 ];
 
