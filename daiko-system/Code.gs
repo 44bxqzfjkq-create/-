@@ -337,13 +337,13 @@ function applyStatusEffects(sheet, row, status, opts) {
     sheet.getRange(row, DELIVERED_COL).setValue(new Date());
     var msg = "🎉 代行が完了して\n商品を納品しました！\n\n✅ 内容をご確認ください\n\n👍 問題なければ\n「OK」「ありがとう」と\n返信してください\n\n💬 気になる点があれば\nそのままご連絡ください\n\n⏰ ご返信がなくても\n" + CONFIG.AUTO_COMPLETE_HOURS + "時間後に\n自動で完了になります";
     if (!(userId && linePush(userId, msg))) {
-      notifyAdmin("⚠️ " + receiptNo + " は納品済にしましたが、LINEでお知らせできませんでした（LINE未連携）。手動でご連絡ください。");
+      notifyAdmin("⚠️ " + receiptNo + " は納品済にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。手動でご連絡ください。");
     }
   }
   if (status === "再入力待ち") {
     var url = fixUrl(sheet, row);
     if (!(userId && linePush(userId, refillMessage(receiptNo, url)))) {
-      notifyAdmin("⚠️ " + receiptNo + " は「再入力待ち」にしましたが、LINEでお知らせできませんでした（LINE未連携）。\n次のリンクを、お客さんに手動で送ってください。\n" + url);
+      notifyAdmin("⚠️ " + receiptNo + " は「再入力待ち」にしましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。\n次のリンクを、お客さんに手動で送ってください。\n" + url);
     }
   }
   if (status === "完了") {
@@ -677,7 +677,7 @@ function workerStart(key, receiptNo) {
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
   var msg = "🎮 順番が来たので\n代行を始めます！\n\n⚠️ 終わるまでゲームに\nログインしないでください🙏\n\n📩 作業が終わり次第\nご連絡いたします\n\n🔢 ログインの確認番号を\nお送りすることがあります。\n届いたら入力をお願いします";
   var sent = !!userId && linePush(userId, msg);
-  if (!sent) notifyAdmin("⚠️ " + receiptNo + " の代行を始めましたが、LINE未連携のため、お客さんに「ログインしないで」と伝えられていません。");
+  if (!sent) notifyAdmin("⚠️ " + receiptNo + " の代行を始めましたが、" + pushFailReason(userId) + "のため、お客さんに「ログインしないで」と伝えられていません。");
   return { ok: true, line: sent };
 }
 
@@ -711,6 +711,7 @@ function workerLoginFail(key, receiptNo) {
 function remindUnhandled() {
   var sheet = ordersSheet();
   if (!sheet) return;
+  try { checkLineQuota(); } catch (e) { Logger.log("送信数の確認に失敗: " + e); }
   autoCompleteDelivered(sheet);
   var last = sheet.getLastRow();
   if (last < 2) return;
@@ -770,7 +771,12 @@ function dailySummary() {
       }
     }
   }
-  notifyAdmin("📊 昨日のまとめ(" + ymd + ")\n件数: " + cnt + "件\n売上: ¥" + sum.toLocaleString("ja-JP") + "\n対応待ち(未対応・代行中・再入力待ち): " + pending + "件");
+  var waiting = 0, left = null;
+  try { waiting = waitingStaffCount(); } catch (e) {}
+  try { left = checkLineQuota(); } catch (e) {}
+  notifyAdmin("📊 昨日のまとめ(" + ymd + ")\n件数: " + cnt + "件\n売上: ¥" + sum.toLocaleString("ja-JP") + "\n対応待ち(未対応・代行中・再入力待ち): " + pending + "件" +
+    "\n担当者待ちのお客さん: " + waiting + "人" + (waiting ? "（終わったら管理ページで「対応済」に）\n" + appUrl() + "?page=admin" : "") +
+    (left === null ? "" : "\nLINEの今月の残り送信数: " + (left === Infinity ? "上限なし" : left + "通")));
 }
 
 // ===== 初期設定（最初に1回実行）=====

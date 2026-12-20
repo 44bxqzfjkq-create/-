@@ -378,8 +378,38 @@ function linePush(userId, text) {
       muteHttpExceptions: true
     }).getResponseCode();
   }
+  BOT_STATE.lastPushCode = code;
   if (code !== 200) Logger.log("LINEプッシュエラー " + code);
+  if (code === 429) warnLineQuota(0);
   return code === 200;
+}
+
+/** プッシュが届かなかった理由（あなたへの通知用）*/
+function pushFailReason(userId) {
+  if (!userId) return "LINE未連携";
+  var c = BOT_STATE.lastPushCode;
+  return c === 429 ? "LINEの今月の送信数が上限" : "LINEの送信エラー" + (c ? " " + c : "");
+}
+
+/** LINEの今月の送信数が少なくなったら知らせる（6時間に1回まで）*/
+var QUOTA_WARN_LEFT = 20;
+function warnLineQuota(left) {
+  var cache = CacheService.getScriptCache();
+  if (cache.get("quota_warned")) return;
+  cache.put("quota_warned", "1", 21600);
+  notifyAdmin(left <= 0
+    ? "🚨 LINEの今月の送信数が上限に達しました。「納品しました」などのお知らせが届きません。LINE公式アカウントの管理画面で、プランを上げてください（ボットの返事はそのまま動きます）。"
+    : "⚠️ LINEの今月の送信数が、残り " + left + " 通です。足りなくなりそうなら、LINE公式アカウントの管理画面でプランを上げてください。");
+}
+function checkLineQuota() {
+  var left = lineQuotaLeft(prop("LINE_TOKEN"));
+  if (left !== null && left !== Infinity && left <= QUOTA_WARN_LEFT) warnLineQuota(left);
+  return left;
+}
+function waitingStaffCount() {
+  var sh = lineSheet(), last = sh.getLastRow();
+  if (last < 2) return 0;
+  return sh.getRange(2, 4, last - 1, 1).getValues().filter(function (r) { return String(r[0]) === "担当者待ち"; }).length;
 }
 
 function getDisplayName(userId) {
@@ -1027,11 +1057,12 @@ function lineApi(path, method, body, token) {
 }
 
 /** 今月あと何通送れるか（上限なしなら Infinity）*/
-function lineQuotaLeft() {
-  var q = lineApi("/v2/bot/message/quota", "get", null, moveToken());
+function lineQuotaLeft(token) {
+  token = token || moveToken();
+  var q = lineApi("/v2/bot/message/quota", "get", null, token);
   if (q.code !== 200) return null;
   if (q.data.type !== "limited") return Infinity;
-  var c = lineApi("/v2/bot/message/quota/consumption", "get", null, moveToken());
+  var c = lineApi("/v2/bot/message/quota/consumption", "get", null, token);
   return Number(q.data.value || 0) - Number(c.data.totalUsage || 0);
 }
 

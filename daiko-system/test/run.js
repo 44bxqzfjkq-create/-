@@ -27,7 +27,7 @@ function makeEnv(props, opts) {
   const triggers = [];
   const docStore = {};
   const trashed = [];
-  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0, profileFail: false };
+  const lineQuota = { type: "none", value: 0, used: 0, fail: 0, pushRejectToken: "", richmenus: [], imageFail: 0, uploadFail: 0, profileFail: false, pushFail: 0 };
 
   function colToIdx(c) { return c - 1; }
   function makeSheet(name) {
@@ -132,6 +132,7 @@ function makeEnv(props, opts) {
         if (url.indexOf("/profile/") >= 0) return lineQuota.profileFail ? res(404, "{}") : res(200, JSON.stringify({ displayName: "花子" }));
         if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
         if (/\/message\/quota\/consumption$/.test(url)) return res(200, JSON.stringify({ totalUsage: lineQuota.used }));
+        if (/\/message\/push$/.test(url) && lineQuota.pushFail) return res(lineQuota.pushFail, '{"message":"You have reached your monthly limit."}');
         if (/\/message\/push$/.test(url) && lineQuota.pushRejectToken && (opts.headers || {}).Authorization === "Bearer " + lineQuota.pushRejectToken) return res(400, '{"message":"Failed to send messages"}');
         if (/\/message\/(multicast|broadcast)$/.test(url) && lineQuota.fail) return res(lineQuota.fail, '{"message":"limit"}');
         if (url.indexOf("discord.test") >= 0 && url.indexOf("wait=true") >= 0) return res(200, JSON.stringify({ id: "MSG" + fetchLog.length }));
@@ -1602,6 +1603,104 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.strictEqual(lineCalls(env, "reply").length, r);
   });
 }
+
+// ---------------- 5i. LINEの送信数と、担当者待ちの見える化 ----------------
+test("送信数：上限で届かなかったら「上限」と知らせる（未連携とまちがえない）／残りが少なくなったら知らせる（6時間に1回）", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const o = env.run("submitOrder")({ selected: ["BAN保証"], requester: "花子", amount: 300, contact: "q@x.com:pw", note: "", image: IMG });
+  const row = env.run("findOrderRow")(env.sheets["受付"], o.receiptNo);
+  env.sheets["受付"].getRange(row, 14).setValue("U" + "c".repeat(32));
+  env.lineQuota.pushFail = 429;
+  const d = discordCalls(env).length;
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "納品済");
+  const msgs = discordCalls(env).slice(d).map(c => (c.body && c.body.content) || "").join("\n");
+  assert.ok(msgs.indexOf("送信数が上限") >= 0, msgs);
+  assert.ok(msgs.indexOf("LINE未連携") < 0, "上限なのに未連携と知らせた: " + msgs);
+  assert.ok(msgs.indexOf("プランを上げて") >= 0, msgs);
+  // 残りが少ないときの知らせ（キャッシュで6時間に1回）
+  const e2 = makeEnv(BASE_PROPS); e2.run("setup")();
+  e2.lineQuota.type = "limited"; e2.lineQuota.value = 200; e2.lineQuota.used = 185;
+  const d2 = discordCalls(e2).length;
+  assert.strictEqual(e2.run("checkLineQuota")(), 15);
+  e2.run("checkLineQuota")();
+  const w = discordCalls(e2).slice(d2).filter(c => c.body && c.body.content && c.body.content.indexOf("残り 15 通") >= 0);
+  assert.strictEqual(w.length, 1, "知らせていない／何度も知らせた");
+  e2.lineQuota.used = 100;
+  delete e2.cacheStore["quota_warned"];
+  const d3 = discordCalls(e2).length; e2.run("checkLineQuota")();
+  assert.strictEqual(discordCalls(e2).length, d3, "まだ余裕があるのに知らせた");
+});
+test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数も出す", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  env.run("upsertLineRecord")("UW1", "", { status: "担当者待ち" });
+  env.lineQuota.type = "limited"; env.lineQuota.value = 200; env.lineQuota.used = 50;
+  env.run("dailySummary")();
+  const m = discordCalls(env).map(c => (c.body && c.body.content) || "").filter(t => t.indexOf("昨日のまとめ") >= 0).pop();
+  assert.ok(m.indexOf("担当者待ちのお客さん: 1人") >= 0 && m.indexOf("残り送信数: 150通") >= 0, m);
+});
+
+// ---------------- 7. 通し：TikTokから来たお客さんが注文して、友だちを紹介するまで ----------------
+test("通し：友だち追加→TikTokのリンク→料金・流れ→注文→代行→納品→完了→口コミ→紹介→予算の相談→担当者行き→朝礼", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { LINE_BASIC_ID: "@073vyqri" })); env.run("setup")();
+  const U = "U" + "a".repeat(32), F = "U" + "b".repeat(32);
+  const post = (ev) => env.run("doPost")({ parameter: { key: "secretkey" }, postData: { contents: JSON.stringify({ events: [ev] }) } });
+  let n = 0;
+  const say = (u, text) => post({ type: "message", replyToken: "r" + (++n), webhookEventId: "e" + n, source: { type: "user", userId: u }, message: { type: "text", id: "m" + n, text } });
+  const last = () => { const c = lineCalls(env, "reply").pop(); return c ? c.body.messages : []; };
+  const lastText = () => last().filter(m => m.text).map(m => m.text).join("\n");
+  const src = (u) => { const sh = env.sheets["LINE記録"]; const r = env.run("findLineRow")(sh, u); return r ? [String(sh.getRange(r, 7).getValue()), String(sh.getRange(r, 8).getValue())] : null; };
+
+  // 友だち追加 → どこで知りましたか？
+  post({ type: "follow", replyToken: "rf", webhookEventId: "f1", source: { type: "user", userId: U } });
+  assert.ok(last()[0].quickReply, "友だち追加でボタンが出ない");
+  // TikTokのリンクの文を送る → 記録＋料金表（画像＋短い文）
+  say(U, "TikTokを見て来ました！料金表を見たいです👋");
+  assert.deepStrictEqual(src(U), ["TikTok", ""]);
+  assert.strictEqual(last()[0].type, "image"); assert.ok(lastText().indexOf("1つあたり") >= 0, lastText());
+  say(U, "流れ");
+  assert.strictEqual(last()[0].type, "image");
+  // 注文 → LINEで受付番号を送って結びつける
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体", "BAN保証"], requester: "たろう", amount: 600, contact: "t@x.com:pw1234", note: "", image: IMG });
+  assert.ok(o.ok, JSON.stringify(o));
+  say(U, o.lineText);
+  assert.ok(lastText().indexOf("受付を確認しました") >= 0, lastText());
+  // 代行 → 納品
+  assert.ok(env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中").ok);
+  assert.ok(env.run("workerStart")("workerpw", o.receiptNo).ok);
+  assert.ok(env.run("workerDeliver")("workerpw", o.receiptNo).ok);
+  const pushes = lineCalls(env, "push").filter(c => c.body.to === U).map(c => c.body.messages[0].text);
+  assert.ok(pushes.some(t => t.indexOf("代行を始めます") >= 0) && pushes.some(t => t.indexOf("納品しました") >= 0), JSON.stringify(pushes));
+  // ありがとう → 完了＋紹介リンク
+  say(U, "ありがとうございました！");
+  const done = lastText();
+  assert.ok(done.indexOf("完了") >= 0, done);
+  const m = /%EF%BC%9A([A-Z0-9]+)%EF%BC%89/.exec(done);
+  assert.ok(m, "紹介リンクがない: " + done);
+  // 口コミ
+  say(U, "めっちゃ早くて助かりました");
+  assert.ok(lastText().indexOf("感想ありがとう") >= 0, lastText());
+  assert.ok(JSON.stringify(env.sheets["口コミ"].data).indexOf("めっちゃ早くて助かりました") >= 0);
+  // 紹介された友だち
+  say(F, "友だちの紹介で来ました！👋（紹介コード：" + m[1] + "）");
+  assert.deepStrictEqual(src(F), ["紹介", U]);
+  // 予算の相談
+  say(F, "300円しかないです");
+  assert.ok(lastText().indexOf("300円なら") >= 0, lastText());
+  // 担当者行き → 「確認しますね」だけ → 「対応する」で自動メッセージを止める
+  env.aiQueue.push({ text: JSON.stringify({ reply: "ご不便をおかけしてすみません🙏", need_staff: true, summary: "返金" }) });
+  say(F, "前の代行がうまくいってなかったから返金してほしい");
+  assert.ok(lastText().indexOf("担当者") < 0, lastText());
+  const tok = /page=claim&t=([A-Z0-9]+)/.exec(discordCalls(env).map(c => (c.body && c.body.content) || "").join("\n"));
+  assert.ok(tok, "Discordに「対応する」のリンクがない");
+  assert.ok(env.run("claimStaffNotice")(tok[1]).ok);
+  assert.strictEqual(env.run("sendDueStaffNotices")(), 0);
+  // 朝礼：TikTokの注文と紹介が数字に出る（受付日時は日本時間の文字で入るので、テストでは10時間先から数える）
+  ["分析", "改善", "広報", "やること"].forEach(x => env.aiQueue.push({ text: x }));
+  env.run("weeklyMeeting")();
+  const rep = env.run("formatSourceStats")(env.run("sourceStats")(new Date(Date.now() + 10 * 3600000)));
+  assert.ok(rep.indexOf("TikTok：LINEに来た 1人／注文 1件（1人）／売上 ¥600") >= 0, rep);
+  assert.ok(rep.indexOf("紹介：LINEに来た 1人") >= 0 && rep.indexOf("さん 1人") >= 0, rep);
+});
 
 // ---------------- 6. スマホでの見え方 ----------------
 test("ボットが送る文章は、どの行もスマホの吹き出しに収まる（全角14文字ぶんまで）", () => {
