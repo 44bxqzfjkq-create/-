@@ -21,9 +21,8 @@ var BOT = {
   HISTORY_TTL: 21600,       // 会話の一時保存は6時間（自動で消えます）
   SHEET_LINE: "LINE記録",
   STAFF_REPLY: "🙋 担当者から連絡します！\n少しだけお待ちください🙏",
-  ACK_REPLY: "🙏 ありがとうございます！\n確認しますね😊\n少しお待ちください",
   STAFF_LATE: "🙋 お待たせしています\n担当者から連絡します！\n少しだけお待ちください🙏",
-  STAFF_NOTICE_MINUTES: 30, // 担当者行きになってから、この時間あなたが来なければ「担当者から連絡します」を送る
+  STAFF_NOTICE_MINUTES: 15, // 担当者行きになってから、この時間あなたが来なければ「担当者から連絡します」を送る（5分ごとの係なので、実際は15〜20分）
   CRED_REPLY: "⚠️ IDやパスワードは\nLINEに送らないでください🙏\n\n📝 必要な情報は\n注文フォームから\nお送りください。\n\n↩️ 送ってしまった場合は\nそのメッセージを\n送信取消してください。",
   NON_TEXT_REPLY: "📩 ありがとうございます！\n担当者が確認しますね😊",
   NO_LINK_REPLY: "🔗 まだご注文とLINEが\nつながっていません。\n\n注文フォームの完了画面の\n「LINEで受付を完了する」\nボタンから送ってください🙏",
@@ -817,19 +816,20 @@ function answerWithAi(userId, replyToken, name, text, rec, orders, delivered) {
     if (!ai) err = "AIの返事を読み取れませんでした";
   } catch (e) { err = String(e && e.message ? e.message : e); }
 
-  if (!ai) { // AIが使えないときは、必ず担当者に回す（「担当者から連絡します」は、30分あなたが来なければ自動で送る）
-    lineReply(replyToken, BOT.ACK_REPLY);
+  if (!ai) { // AIが使えないときは、すぐには返事をせず担当者に回す（15分あなたが来なければ「担当者から連絡します」を自動で送る）
     upsertLineRecord(userId, name, { status: "担当者待ち" });
     notifyStaff(name, orders, text, "AIが返信できませんでした（" + clip(err, 100) + "）", userId);
     return;
   }
 
-  var reply = wrapForPhone(ai.reply, BOT.LINE_WIDTH);
-  if (ai.needStaff) { // 「担当者」の言葉はここでは出さない（30分あなたが来なければ、自動で送る）
-    reply = reply.split("\n").filter(function (l) { return l.indexOf("担当者") < 0; }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    if (!reply) reply = BOT.ACK_REPLY;
+  if (ai.needStaff) { // わからないこと：すぐには返事をしない（15分あなたが来なければ「担当者から連絡します」を自動で送る）
+    addHistory(userId, text, "（担当者に確認中）");
+    upsertLineRecord(userId, name, { summary: ai.summary || rec.summary, status: "担当者待ち" });
+    notifyStaff(name, orders, text, "マニュアルにない内容、または担当者対応が必要な内容です", userId);
+    return;
   }
-  var done = ai.closing && !ai.needStaff && delivered.length > 0;
+  var reply = wrapForPhone(ai.reply, BOT.LINE_WIDTH);
+  var done = ai.closing && delivered.length > 0;
   if (done) {
     var sheet = ordersSheet();
     delivered.forEach(function (o) { setOrderStatus(sheet, o.row, "完了", { notifyCustomer: false }); });
@@ -838,9 +838,7 @@ function answerWithAi(userId, replyToken, name, text, rec, orders, delivered) {
   lineReply(replyToken, sentReply);
   addHistory(userId, text, reply);
 
-  var status = ai.needStaff ? "担当者待ち" : (done ? "完了" : "ボット対応");
-  upsertLineRecord(userId, name, { summary: ai.summary || rec.summary, status: status });
-  if (ai.needStaff) notifyStaff(name, orders, text, "マニュアルにない内容、または担当者対応が必要な内容です", userId);
+  upsertLineRecord(userId, name, { summary: ai.summary || rec.summary, status: done ? "完了" : "ボット対応" });
 }
 
 // ===================================================================
@@ -1529,9 +1527,9 @@ function handleBudget(userId, replyToken, name, text, orders) {
 }
 
 // ===================================================================
-// 担当者行き：30分あなたが来なければ「担当者から連絡します」を自動で送る
+// 担当者行き：15分あなたが来なければ「担当者から連絡します」を自動で送る
 // ===================================================================
-// ・担当者行きになったら、お客さんには「確認しますね」とだけ返す
+// ・担当者行きになっても、お客さんにはすぐには返事をしない（Discordにはすぐ知らせる）
 // ・Discordの通知の「💬 今から対応する」をタップするか、管理ページから返信・対応済・無視にすると、自動のメッセージは送らない
 // ・5分ごとに動く sendDueStaffNotices が、時間が来たものを送る（LINEの月の送信数を1通使う）
 function scheduleStaffNotice(userId) {

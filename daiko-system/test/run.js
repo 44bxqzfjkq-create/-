@@ -635,27 +635,33 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(!/sk-ant-/.test(src), "APIキーが書かれている");
     assert.ok(!/Bearer [A-Za-z0-9+\/=_-]{20,}/.test(src), "LINEトークンが書かれている");
   });
-  test("マニュアルにないこと（AIが need_staff）→ すぐには「担当者」と言わず受け止める＋Discord通知＋記録", () => {
-    const n = discordCalls(env).length;
+  const replies = () => lineCalls(env, "reply").length;
+  test("マニュアルにないこと（AIが need_staff）→ すぐには返事をせず、Discordにはすぐ知らせる＋記録。15分たったら「担当者から連絡します」", () => {
+    const n = discordCalls(env).length, r0 = replies();
     ai({ reply: "ご不便をおかけしてすみません🙏\n担当者から連絡します。", need_staff: true, summary: "返金希望" });
     handle("U7", "返金してください");
-    assert.ok(lastReply().indexOf("すみません") >= 0 && lastReply().indexOf("担当者") < 0, lastReply());
+    assert.strictEqual(replies(), r0, "わからない質問に、すぐ返事をした");
     assert.ok(discordCalls(env).length > n);
+    assert.ok(discordCalls(env).map(c => (c.body && c.body.content) || "").join("\n").indexOf("15分たっても") >= 0);
+    const due = JSON.parse(env.docStore["staffdue_U7"]).due;
+    assert.ok(Math.abs(due - Date.now() - 15 * 60000) < 5000, "15分後になっていない");
     const row = env.sheets["LINE記録"].getRange(2, 1, env.sheets["LINE記録"].getLastRow() - 1, 6).getValues().find(r => r[5] === "U7");
     assert.strictEqual(row[3], "担当者待ち"); assert.strictEqual(row[2], "返金希望");
   });
-  test("AIがエラーのときも、お客さんには「担当者から連絡します」と返し、担当者に知らせる", () => {
+  test("AIがエラーのときも、すぐには返事をせず担当者に知らせる（15分後に自動で連絡）", () => {
     const n = discordCalls(env).length;
+    const r0 = replies();
     env.aiQueue.push({ error: 529 });
     handle("U6", "納期はいつですか");
-    assert.ok(lastReply().indexOf("確認しますね") >= 0, lastReply());
+    assert.strictEqual(replies(), r0, "すぐ返事をした");
+    assert.ok(env.docStore["staffdue_U6"], "15分後の自動メッセージが予約されていない");
     assert.ok(discordCalls(env).length > n);
   });
   test("AIがJSON以外を返しても、そのまま送らず担当者に回す", () => {
+    const r0 = replies();
     env.aiQueue.push({ text: "どうぞご自由に（JSONではない文章）" });
     handle("U5", "どうなってますか");
-    assert.ok(lastReply().indexOf("確認しますね") >= 0, lastReply());
-    assert.ok(lastReply().indexOf("ご自由に") < 0);
+    assert.strictEqual(replies(), r0, "AIのおかしな返事を送った");
   });
   test("AIが長い1行で返事しても、お客さんには改行し直して届く", () => {
     ai({ reply: "ご連絡ありがとうございます。どのようなご用件でしょうか？ご注文はメニューの「注文」から注文フォームをご利用ください。", summary: "用件" });
