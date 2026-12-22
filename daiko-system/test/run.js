@@ -677,6 +677,28 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(lastReply().indexOf("こちらこそ") >= 0, lastReply());
     assert.ok(lastReply().indexOf("完了です") < 0);
   });
+  test("相づち（はい・わかりました・👍）には返事をしない・AIも使わない／質問や困りごとは相づちにしない", () => {
+    const yes = ["はい", "はい！", "わかりました😊", "了解です", "りょ", "おけ👍", "👍", "承知しました。", "なるほど〜", "OK"];
+    const no = ["はい？", "わかりました、でもまだ届いてないです", "了解ですがいつ終わりますか", "😭", "こんにちは", "はい、注文したいです"];
+    yes.forEach(t => assert.ok(env.run("looksLikeAck")(t), t + " を相づちと見ていない"));
+    no.forEach(t => assert.ok(!env.run("looksLikeAck")(t), t + " を相づちにした"));
+    const n = aiCalls(env).length, r0 = lineCalls(env, "reply").length, d = discordCalls(env).length;
+    handle("U31", "わかりました！");
+    assert.strictEqual(aiCalls(env).length, n); assert.strictEqual(lineCalls(env, "reply").length, r0); assert.strictEqual(discordCalls(env).length, d);
+    // AIが「相づちなので返事なし」（reply が空）と返したときも、何も送らず担当者にも回さない
+    ai({ reply: "", need_staff: false, summary: "あいさつ" });
+    handle("U31", "そっかそっか");
+    assert.strictEqual(lineCalls(env, "reply").length, r0, "空の返事を送った");
+    assert.strictEqual(discordCalls(env).length, d, "相づちを担当者に回した");
+  });
+  test("担当者待ちのお客さんの「わかりました」でも、15分後の「担当者から連絡します」を送らない（あなたと話がついている）", () => {
+    const U = "U" + "8".repeat(32);
+    ai({ reply: "x", need_staff: true, summary: "質問" });
+    handle(U, "年末も対応してますか？");
+    assert.ok(env.docStore["staffdue_" + U]);
+    handle(U, "わかりました！");
+    assert.ok(!env.docStore["staffdue_" + U], "相づちのあとも、自動の連絡が残っている");
+  });
   test("担当者待ちのお客さんの「ありがとうございました」では、15分後の「担当者から連絡します」を送らない", () => {
     const U = "U" + "9".repeat(32);
     ai({ reply: "x", need_staff: true, summary: "質問" });

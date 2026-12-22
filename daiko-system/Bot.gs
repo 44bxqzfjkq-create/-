@@ -231,6 +231,14 @@ function looksLikeProblemOrQuestion(t) {
   return /(まだ|できて(い)?ない|出来て(い)?ない|おかしい|違う|ちがう|反映|届いて(い)?ない|入って(い)?ない|足りない|返金|キャンセル|不具合|エラー|困|[?？]|ですか|ますか|でしょうか)/.test(normalizeText(t).toLowerCase());
 }
 
+/** 返事のいらない相づち（「はい」「わかりました」「👍」など）*/
+function looksLikeAck(text) {
+  var t = normalizeText(text).toLowerCase().replace(/[\s!！。、.,~〜ー…♪]+/g, "")
+    .replace(/[\u2600-\u27BF\u200D\uFE0F]|\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDE4F\uDE80-\uDEFF]|\uD83E[\uDD00-\uDFFF]/g, ""); // 絵文字も外す
+  if (!t) return /👍|🙆|😊|🙏/.test(String(text || ""));
+  if (t.length > 12 || looksLikeProblemOrQuestion(t)) return false;
+  return /^(はい|はあい|うん|ええ|おk|おけ|おっけ|ok|りょ|了解(です|しました)?|承知(です|しました)?|かしこまりました|わかりました|分かりました|わかった|分かった|わかりましたです|なるほど|そうなんですね|そうですか|笑|w+)$/.test(t);
+}
 function looksLikeClosing(text) {
   var t = normalizeText(text).toLowerCase();
   if (!t || t.length > 40) return false;
@@ -289,7 +297,8 @@ function parseAiJson(raw) {
   if (a < 0 || b <= a) return null;
   try {
     var o = JSON.parse(s.substring(a, b + 1));
-    if (typeof o.reply !== "string" || !o.reply.trim()) return null;
+    if (typeof o.reply !== "string") return null;
+    if (!o.reply.trim() && o.need_staff !== false) return null; // 空の返事は「相づちなので返事なし」のときだけ
     return {
       reply: o.reply.trim(),
       needStaff: o.need_staff === true,
@@ -525,9 +534,10 @@ function buildSystemStatic() {
     "5. 「マニュアルによると」「AIとして」のような言い方はしません。",
     "6. 「ボット？」「AI？」と聞かれたら、うそはつかずに「自動でお返事しています。必要なときは担当者に代わります」と答えます。",
     "7. ツムツム代行と関係のない話には、短く感じよく返して、ご用件をたずねます。",
+    "8. 「はい」「わかりました」「了解です」のような、返事のいらない相づちには reply を空（\"\"）にして、need_staff は false にします。",
     "",
     "【返事の例】（言い回しの参考です。事実はマニュアルに合わせます）",
-    "例1）お客さん：はい",
+    "例1）お客さん：ちょっと聞きたいことがあって",
     "返事：😊 どうぞ！\nご質問やご相談を\nお気軽に送ってください。\n\n料金なら「料金」\n注文の流れなら「流れ」\nと送るとすぐ見られます✨",
     "（need_staff: false）",
     "例2）お客さん：支払いってどうやるの？",
@@ -673,12 +683,16 @@ function handleTextMessage(userId, replyToken, rawText) {
   }
   // 6. 担当者が対応中のお客さん：ボットは口を挟まず、担当者に知らせる
   //    返事はしない。自動の「担当者から連絡します」は、担当者行きになったときの1回だけ（あなたがLINEのアプリで話していても割り込まない）
+  var ack = looksLikeAck(text);
   if (rec.status === "担当者待ち") {
     upsertLineRecord(userId, name, {});
-    if (closing) { cancelStaffNotice(userId); return; } // 「ありがとう」→ 話はすんだ。自動の連絡も送らない
+    // 「ありがとう」「わかりました」→ あなたと話がついている。自動の「担当者から連絡します」は送らない・Discordにも知らせない
+    if (closing || ack) { cancelStaffNotice(userId); return; }
     if (staffPingAllowed(userId)) notifyStaff(name, orders, text, "担当者待ちのお客さんから、続けてメッセージが届きました（10分に1回だけ知らせます）", userId);
     return;
   }
+  // 6a. 「はい」「わかりました」などの相づち：返事はいらない（AIも使わない）
+  if (ack) { upsertLineRecord(userId, name, {}); return; }
   // 6b. 予算の相談（「500円しかない」「安くして」など）：値引きはせず、予算の中でできるメニューを案内する
   if (looksLikeBudgetTalk(text)) { handleBudget(userId, replyToken, name, text, orders); return; }
   // 7. 納品前の「ありがとう」など：AIを使わず定型で返す
@@ -814,6 +828,7 @@ function answerWithAi(userId, replyToken, name, text, rec, orders, delivered) {
     notifyStaff(name, orders, text, "マニュアルにない内容、または担当者対応が必要な内容です", userId);
     return;
   }
+  if (!ai.reply) { addHistory(userId, text, "（返事なし）"); upsertLineRecord(userId, name, { summary: ai.summary || rec.summary }); return; } // 相づち：返事はいらない
   var reply = wrapForPhone(ai.reply, BOT.LINE_WIDTH);
   var done = ai.closing && delivered.length > 0;
   if (done) {
