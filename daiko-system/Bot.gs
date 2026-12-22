@@ -16,7 +16,8 @@
 
 var BOT = {
   MODEL: "claude-sonnet-5-5",
-  MAX_TOKENS: 700,
+  MAX_TOKENS: 4000, // AIが「考える分」も含めた上限（料金は使った分だけ。少ないと考えている途中で切れて、担当者行きになってしまう）
+  EFFORT: "high",   // AIがどれだけ考えるか（low・medium・high）。high：「わからない」と決める前に、マニュアルをよく考える
   HISTORY_PAIRS: 10,        // AIに読ませる会話は、直近10往復まで
   HISTORY_TTL: 21600,       // 会話の一時保存は6時間（自動で消えます）
   SHEET_LINE: "LINE記録",
@@ -518,6 +519,7 @@ function buildSystemStatic() {
     "【いちばん大事なこと】",
     "お客さんに伝える事実（料金・流れ・支払い・納期・保証など）は、下の【マニュアル】に書いてあることだけです。",
     "書いていないこと・【未設定】のこと・自信がないことは、推測で答えずに need_staff を true にして、担当者につなぎます。",
+    "ただし need_staff にする前に、マニュアルのほかの項目で答えられないか、よく考えます（言い方がちがうだけの同じ質問・関係するルール・料金表や流れから分かること）。マニュアルから答えられるなら、答えます。",
     "",
     "【話し方】",
     AI_STYLE.trim(),
@@ -575,6 +577,7 @@ function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
     payload: JSON.stringify({
       model: BOT.MODEL,
       max_tokens: maxTokens || BOT.MAX_TOKENS,
+      output_config: { effort: BOT.EFFORT },
       system: [
         { type: "text", text: systemStatic, cache_control: { type: "ephemeral" } },
         { type: "text", text: systemDynamic }
@@ -587,8 +590,41 @@ function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
   var body = res.getContentText();
   if (code !== 200) throw new Error("Claude API エラー " + code + " " + clip(body, 120));
   var data = JSON.parse(body);
+  recordAiUsage(data.usage);
+  if (data.stop_reason === "max_tokens") Logger.log("AIの返事が、上限（max_tokens）で切れました");
   return (data.content || []).filter(function (c) { return c.type === "text"; })
     .map(function (c) { return c.text; }).join("");
+}
+
+// AIの使用量（毎日のまとめに「昨日○回・約○円／今月約○円」を出す）
+// 料金の目安：claude-sonnet-5-5 の100万トークンあたりのドル（考えた分は「出力」として数える）
+var AI_PRICE = { IN: 2, OUT: 10, CACHE_READ: 0.1, CACHE_WRITE: 2.5, YEN: 155 };
+function recordAiUsage(u) {
+  if (!u) return;
+  var store = PropertiesService.getDocumentProperties(), now = new Date();
+  // shortcut: 同時に動いたときは数えもれがありえる（目安なので鍵はかけない）。正確な請求はAnthropicの管理画面で
+  [Utilities.formatDate(now, CONFIG.TIMEZONE, "yyyy/MM/dd"), Utilities.formatDate(now, CONFIG.TIMEZONE, "yyyy/MM")].forEach(function (k) {
+    var a = {};
+    try { a = JSON.parse(store.getProperty("aiuse_" + k) || "{}"); } catch (e) {}
+    a.n = (a.n || 0) + 1;
+    a.in = (a.in || 0) + (u.input_tokens || 0);
+    a.out = (a.out || 0) + (u.output_tokens || 0);
+    a.cr = (a.cr || 0) + (u.cache_read_input_tokens || 0);
+    a.cw = (a.cw || 0) + (u.cache_creation_input_tokens || 0);
+    store.setProperty("aiuse_" + k, JSON.stringify(a));
+  });
+}
+function aiCostYen(a) {
+  var usd = ((a.in || 0) * AI_PRICE.IN + (a.out || 0) * AI_PRICE.OUT + (a.cr || 0) * AI_PRICE.CACHE_READ + (a.cw || 0) * AI_PRICE.CACHE_WRITE) / 1e6;
+  return Math.round(usd * AI_PRICE.YEN);
+}
+/** 毎日のまとめ用：「🤖 AI：昨日 ○回・約○円（今月 約○円）」。昨日の分の記録は消す */
+function aiUsageText(ymd) {
+  var store = PropertiesService.getDocumentProperties(), day = {}, month = {};
+  try { day = JSON.parse(store.getProperty("aiuse_" + ymd) || "{}"); } catch (e) {}
+  try { month = JSON.parse(store.getProperty("aiuse_" + Utilities.formatDate(new Date(), CONFIG.TIMEZONE, "yyyy/MM")) || "{}"); } catch (e) {}
+  store.deleteProperty("aiuse_" + ymd);
+  return "🤖 AI：昨日 " + (day.n || 0) + "回・約" + aiCostYen(day) + "円（今月 約" + aiCostYen(month) + "円）";
 }
 
 // ===================================================================

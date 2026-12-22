@@ -22,7 +22,7 @@ var STAFF = {
   LOG_SHEET: "担当者行きログ",
   REPORT_SHEET: "AI朝礼",
   MEMO_SHEET: "AI店長メモ",
-  MAX_TOKENS: 1500
+  MAX_TOKENS: 6000 // 考える分も含む（少ないと途中で切れる）
 };
 
 // ===================================================================
@@ -368,7 +368,7 @@ function saveReport(now, text) {
 // ・Claude のネット検索を使います（検索1回あたり約1.5円。1回の調査で最大8回まで）
 // ・調べた結果は「ツムツム予定」シートに入り、Discord（広報係）にも届きます
 // ・出典（URL）がない情報は捨てます。それでもAIの調べものなので、投稿前に公式の告知で確認してください
-var SCHEDULE = { SHEET: "ツムツム予定", MAX_SEARCHES: 8, MAX_TOKENS: 4000 };
+var SCHEDULE = { SHEET: "ツムツム予定", MAX_SEARCHES: 8, MAX_TOKENS: 8000 };
 
 function scheduleSheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -404,6 +404,7 @@ function callClaudeWithSearch(system, userText) {
     var code = res.getResponseCode(), body = res.getContentText();
     if (code !== 200) throw new Error("Claude API エラー " + code + " " + clip(body, 200));
     var data = JSON.parse(body);
+    recordAiUsage(data.usage);
     (data.content || []).forEach(function (b) {
       if (b.type === "text") {
         texts.push(b.text);

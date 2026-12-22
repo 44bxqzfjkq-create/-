@@ -169,7 +169,7 @@ function makeEnv(props, opts) {
           if (!next) return res(500, "no scripted ai response");
           if (next.error) return res(next.error, next.errorBody || "error body");
           if (next.raw) return res(200, JSON.stringify(next.raw));
-          return res(200, JSON.stringify({ content: [{ type: "text", text: next.text }] }));
+          return res(200, JSON.stringify({ content: [{ type: "text", text: next.text }], usage: { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10000 } }));
         }
         if (url.indexOf("/profile/") >= 0) return lineQuota.profileFail ? res(404, "{}") : res(200, JSON.stringify({ displayName: "花子" }));
         if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
@@ -677,6 +677,23 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(lastReply().indexOf("こちらこそ") >= 0, lastReply());
     assert.ok(lastReply().indexOf("完了です") < 0);
   });
+  test("AIは「考える分」まで入る上限とeffortで呼ぶ／使った量を数えて、毎日のまとめに円で出す", () => {
+    const n = aiCalls(env).length;
+    ai({ reply: "どうぞ！", summary: "質問" });
+    handle("U41", "ちょっと聞きたいことがあって");
+    const c = aiCalls(env)[n];
+    assert.ok(c.body.max_tokens >= 4000, "上限が少なすぎて、考えている途中で切れる");
+    assert.strictEqual(c.body.output_config.effort, "high");
+    const e2 = makeEnv(BASE_PROPS); e2.run("setup")();
+    e2.run("recordAiUsage")({ input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10000 });
+    const y = new Date(Date.now() - 86400000 + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, "/");
+    e2.docStore["aiuse_" + y] = e2.docStore[Object.keys(e2.docStore).find(k => /^aiuse_\d{4}\/\d\d\/\d\d$/.test(k))];
+    e2.run("dailySummary")();
+    const msg = discordCalls(e2).map(x => (x.body && x.body.content) || "").join("\n");
+    // 1000×$2 + 1000×$10 + 10000×$0.1 = $0.013 → 約2円
+    assert.ok(/🤖 AI：昨日 1回・約2円（今月 約2円）/.test(msg), msg);
+    assert.ok(!e2.docStore["aiuse_" + y], "昨日の分の記録が残っている");
+  });
   test("相づち（はい・わかりました・👍）には返事をしない・AIも使わない／質問や困りごとは相づちにしない", () => {
     const yes = ["はい", "はい！", "わかりました😊", "了解です", "りょ", "おけ👍", "👍", "承知しました。", "なるほど〜", "OK"];
     const no = ["はい？", "わかりました、でもまだ届いてないです", "了解ですがいつ終わりますか", "😭", "こんにちは", "はい、注文したいです"];
@@ -1087,7 +1104,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     env.run("weeklyMeeting")();
     const calls = aiCalls(env);
     assert.strictEqual(calls.length, 4);
-    calls.forEach(c => { assert.strictEqual(c.body.max_tokens, 1500); assert.ok(c.body.system[0].text.indexOf("【マニュアル】") >= 0); });
+    calls.forEach(c => { assert.strictEqual(c.body.max_tokens, 6000); assert.ok(c.body.system[0].text.indexOf("【マニュアル】") >= 0); });
     assert.ok(calls[1].body.messages[0].content.indexOf("PayPay以外で払えますか") >= 0, "改善係に担当者行きの質問が渡っていない");
     assert.ok(calls[2].body.messages[0].content.indexOf("11/10 新ツム追加") >= 0, "広報係にメモが渡っていない");
     assert.ok(calls[3].body.messages[0].content.indexOf("🐦 Xの投稿案") >= 0, "店長にスタッフの報告が渡っていない");
