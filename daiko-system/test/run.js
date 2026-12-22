@@ -677,6 +677,21 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(lastReply().indexOf("こちらこそ") >= 0, lastReply());
     assert.ok(lastReply().indexOf("完了です") < 0);
   });
+  test("担当者待ちのお客さんの「ありがとうございました」では、15分後の「担当者から連絡します」を送らない", () => {
+    const U = "U" + "9".repeat(32);
+    ai({ reply: "x", need_staff: true, summary: "質問" });
+    handle(U, "土曜の夜も対応してますか？");
+    assert.ok(env.docStore["staffdue_" + U], "15分後の予約がない");
+    // あなたがLINEのアプリで答えた（システムからは見えない）→ お客さんがお礼
+    const r0 = lineCalls(env, "reply").length, d = discordCalls(env).length;
+    handle(U, "ありがとうございました！");
+    assert.strictEqual(lineCalls(env, "reply").length, r0, "お礼に返事をした");
+    assert.ok(!env.docStore["staffdue_" + U], "お礼のあとも、自動の連絡が残っている");
+    assert.strictEqual(discordCalls(env).length, d, "お礼だけでDiscordに知らせた");
+    const p = lineCalls(env, "push").length;
+    env.run("sendDueStaffNotices")();
+    assert.strictEqual(lineCalls(env, "push").length, p, "「担当者から連絡します」を送った");
+  });
   test("担当者待ちの間は、ボットがAIで返事をせず、担当者に知らせる／対応済にすると再開する", () => {
     const n = aiCalls(env).length, d = discordCalls(env).length;
     const r0 = lineCalls(env, "reply").length;
@@ -685,19 +700,12 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(lineCalls(env, "reply").length, r0, "担当者待ちになってすぐなのに「確認中」を送った（チャット中に割り込む）");
     assert.ok(discordCalls(env).length > d, "担当者に知らせていない");
     assert.ok(discordCalls(env).pop().body.content.indexOf("いつ連絡もらえますか") >= 0);
-    // 30分たってもまだ担当者待ち（自動のお知らせはもう送った）→ すぐには返事をせず、また15分後の予約をする
+    // 自動のお知らせはもう送った → そのあと何を送ってきても、返事も自動の連絡もしない（あなたがLINEのアプリで話していても割り込まない）
     delete env.docStore["staffdue_U7"];
-    env.docStore["hold_U7"] = String(Date.now() - 31 * 60000);
-    handle("U7", "まだですか");
+    for (const t of ["まだですか", "おーい", "はい"]) handle("U7", t);
     const r1 = lineCalls(env, "reply").length;
     assert.strictEqual(r1, r0, "担当者待ちなのに、すぐ返事をした");
-    assert.ok(env.docStore["staffdue_U7"], "また15分後の予約をしていない");
-    assert.ok(discordCalls(env).pop().body.content.indexOf("page=claim") >= 0, "「今から対応する」のリンクがない");
-    handle("U7", "おーい");
-    assert.strictEqual(lineCalls(env, "reply").length, r1);
-    // チャット中：20分おきにやり取りが続いても、一度も割り込まない
-    for (let i = 0; i < 4; i++) { env.docStore["hold_U7"] = String(Date.now() - 20 * 60000); handle("U7", "はい" + i); }
-    assert.strictEqual(lineCalls(env, "reply").length, r1, "チャット中に「確認中」が割り込んだ");
+    assert.ok(!env.docStore["staffdue_U7"], "2回目の自動の連絡を予約した");
     handle("U7", "料金"); // 決まった返事は、担当者待ちでも返る
     assert.ok(lastReply().indexOf("料金表") >= 0);
 
@@ -706,7 +714,6 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(env.run("adminInquiries")("bad").ok, false);
     assert.strictEqual(env.run("adminResolveInquiry")("bad", "U7").ok, false);
     const p = lineCalls(env, "push").length;
-    env.docStore["hold_U7"] = String(Date.now() - 31 * 60000);
     assert.strictEqual(env.run("adminSendLineInquiry")("adminpw", "U7", "確認しました、返金します").ok, true);
     assert.strictEqual(lineCalls(env, "push")[p].body.to, "U7");
     const r2 = lineCalls(env, "reply").length;
