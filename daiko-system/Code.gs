@@ -394,6 +394,15 @@ function findFixRow(sheet, receiptNo, tk) {
   if (!token || String(tk || "") !== token) return 0;
   return row;
 }
+/** お客さんがLINEにパスワードを送ってきたとき：注文の状態は変えずに、入力し直しのページを24時間だけ開ける */
+function openFix(receiptNo) { PropertiesService.getDocumentProperties().setProperty("fixopen_" + receiptNo, String(Date.now())); }
+/** いま入力し直せるか（「再入力待ち」か、上の openFix で開けてある「未対応・代行中」）*/
+function fixAllowed(status, receiptNo) {
+  if (status === "再入力待ち") return true;
+  if (status !== "未対応" && status !== "代行中") return false;
+  var t = Number(PropertiesService.getDocumentProperties().getProperty("fixopen_" + receiptNo) || 0);
+  return !!t && Date.now() - t < 24 * 3600000;
+}
 /** 前に入力されたメールアドレスを、一部だけ見せる（パスワードは見せない）*/
 function maskAccount(v) {
   var m = /([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)/.exec(String(v || ""));
@@ -404,7 +413,7 @@ function fixInfo(receiptNo, tk) {
   var sheet = ordersSheet();
   var row = findFixRow(sheet, receiptNo, tk);
   if (!row) return { ok: false, message: "リンクが正しくありません。LINEに届いたリンクを、もう一度開いてください。" };
-  if (normStatus(sheet.getRange(row, col("ステータス")).getValue()) !== "再入力待ち") {
+  if (!fixAllowed(normStatus(sheet.getRange(row, col("ステータス")).getValue()), String(receiptNo))) {
     return { ok: false, message: "この受付は、いまは入力し直しの必要がありません。ご不明な点は公式LINEにご連絡ください。" };
   }
   return { ok: true, receiptNo: String(receiptNo), menu: String(sheet.getRange(row, col("希望メニュー")).getValue()),
@@ -415,17 +424,25 @@ function fixSubmit(receiptNo, tk, account) {
   if (!account) return { ok: false, message: "メールアドレスとパスワードを入力してください。" };
   if (account.length > 300) return { ok: false, message: "入力が長すぎます。" };
   var sheet = ordersSheet();
+  var was = "";
   var done = lockRun(function () {
     var row = findFixRow(sheet, receiptNo, tk);
-    if (!row || normStatus(sheet.getRange(row, col("ステータス")).getValue()) !== "再入力待ち") return 0;
+    if (!row) return 0;
+    was = normStatus(sheet.getRange(row, col("ステータス")).getValue());
+    if (!fixAllowed(was, String(receiptNo))) return 0;
     sheet.getRange(row, col("連絡先")).setValue(account);
     sheet.getRange(row, FIX_COL).setValue((Number(sheet.getRange(row, FIX_COL).getValue()) || 0) + 1);
-    sheet.getRange(row, col("ステータス")).setValue("代行中");
+    if (was === "再入力待ち") sheet.getRange(row, col("ステータス")).setValue("代行中"); // お客さんが自分から直したときは、状態はそのまま
+    PropertiesService.getDocumentProperties().deleteProperty("fixopen_" + receiptNo);
     return row;
   });
   if (!done) return { ok: false, message: "この受付は、いまは入力し直しの必要がありません。" };
-  orderNotice(sheet, done, "🔁 " + receiptNo + " のアカウントが入力し直されました。代行者ページに戻っています。", true);
-  try { ticketOnStatus(sheet, done, "代行中"); } catch (e) {}
+  if (was === "再入力待ち") {
+    orderNotice(sheet, done, "🔁 " + receiptNo + " のアカウントが入力し直されました。代行者ページに戻っています。", true);
+    try { ticketOnStatus(sheet, done, "代行中"); } catch (e) {}
+  } else {
+    orderNotice(sheet, done, "🔁 " + receiptNo + " のアカウントを、お客さんが入力し直しました（状態は「" + was + "」のまま。新しい内容で代行してください）", false);
+  }
   return { ok: true };
 }
 

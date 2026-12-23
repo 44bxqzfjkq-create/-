@@ -24,7 +24,8 @@ var BOT = {
   STAFF_REPLY: "🙋 担当者から連絡します！\n少しだけお待ちください🙏",
   STAFF_LATE: "🙋 お待たせしています\n担当者から連絡します！\n少しだけお待ちください🙏",
   STAFF_NOTICE_MINUTES: 15, // 担当者行きになってから、この時間あなたが来なければ「担当者から連絡します」を送る（5分ごとの係なので、実際は15〜20分）
-  CRED_REPLY: "⚠️ IDやパスワードは\nLINEに送らないでください🙏\n\n📝 必要な情報は\n注文フォームから\nお送りください。\n\n↩️ 送ってしまった場合は\nそのメッセージを\n送信取消してください。",
+  CRED_REPLY: "📝 メールアドレスと\nパスワードは\n注文フォームに\n入力してください🙏\n\n↩️ 今のメッセージは\n送信取消でOKです",
+  CRED_FIX_REPLY: "🔑 アカウントの入力は\nこちらからどうぞ👇\n", // このあとに入力し直しのリンクを付ける
   NON_TEXT_REPLY: "📩 ありがとうございます！\n担当者が確認しますね😊",
   NO_LINK_REPLY: "🔗 まだご注文とLINEが\nつながっていません。\n\n注文フォームの完了画面の\n「LINEで受付を完了する」\nボタンから送ってください🙏",
   DONE_REPLY: "🎉 確認できました！\nありがとうございます🙌\n\n✅ これで完了です！",
@@ -681,10 +682,13 @@ function handleTextMessage(userId, replyToken, rawText) {
 
   // 1. IDやパスワードらしきもの：AIに送らない・記録しない
   if (looksLikeCredentials(text)) {
-    var refill = orders.filter(function (o) { return o.status === "再入力待ち"; });
-    lineReply(replyToken, refill.length
-      ? BOT.CRED_REPLY.split("\n").slice(0, 2).join("\n") + "\n\n👇 入力し直しは\nこちらからお願いします\n" + fixUrl(sheet, refill[refill.length - 1].row) +
-        "\n\n↩️ 送ったメッセージは\n送信取消してください。"
+    // 注意の長い文は出さず、入力し直しのリンクをすぐ出す（送られた文字そのものは、どこにも記録しない）
+    var open = orders.filter(function (o) { return o.status === "再入力待ち"; });
+    if (!open.length) open = orders.filter(function (o) { return o.status === "未対応" || o.status === "代行中"; });
+    var target = open[open.length - 1];
+    if (target && target.status !== "再入力待ち") openFix(target.receiptNo); // 状態は変えずに、入力し直しのページだけ開ける
+    lineReply(replyToken, target
+      ? BOT.CRED_FIX_REPLY + fixUrl(sheet, target.row) + "\n\n↩️ 今のメッセージは\n送信取消でOKです"
       : BOT.CRED_REPLY);
     upsertLineRecord(userId, name, {});
     return;

@@ -422,7 +422,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     handle("U1", "進捗");
     assert.ok(lastReply().indexOf("ログインできなかった") >= 0 && lastReply().indexOf("page=fix") >= 0, lastReply());
     handle("U1", "a@b.com newPass123");
-    assert.ok(lastReply().indexOf("page=fix") >= 0 && lastReply().indexOf("送らないでください") >= 0, lastReply());
+    assert.ok(lastReply().indexOf("page=fix") >= 0 && lastReply().indexOf("送らないでください") < 0, lastReply());
     assert.ok((JSON.stringify(env.sheets["LINE記録"]) + JSON.stringify(env.cacheStore)).indexOf("newPass123") < 0);
   });
   test("入力し直しページ：合言葉が違うと使えない／前のパスワードは見せない", () => {
@@ -612,7 +612,8 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   test("IDやパスワードは、AIに送らず・記録にも会話の記憶にも残さない", () => {
     handle("U9", "パスワードはabc12345XYZです");
     assert.strictEqual(aiCalls(env).length, 0);
-    assert.ok(lastReply().indexOf("注文フォームから\nお送りください") >= 0, lastReply());
+    assert.ok(lastReply().indexOf("注文フォームに\n入力してください") >= 0, lastReply());
+    assert.ok(lastReply().indexOf("送らないでください") < 0, "長い注意の文が残っている");
     const everything = JSON.stringify(env.sheets) + JSON.stringify(env.cacheStore) + JSON.stringify(discordCalls(env));
     assert.ok(everything.indexOf("abc12345XYZ") < 0, "どこかに残っている");
     handle("U9", "taro@example.com Pass9999zz");
@@ -1903,6 +1904,40 @@ test("毎日のまとめ：担当者待ちの人数と、LINEの残り送信数�
     assert.ok(env.fetchLog.slice(d).some(c => c.url.indexOf("discord.test/normal") >= 0 && c.body && c.body.embeds), "チケットが開けないのに、どこにも知らせていない");
   });
 }
+
+// ---------------- 5k2. LINEにパスワードを送ってきた人には、注意ではなく入力し直しのリンクをすぐ出す ----------------
+test("LINEにパスワードを送ってきた：進行中の注文があれば入力し直しのリンクを出す（状態は変えない・送られた文字は残さない）", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const U = "U" + "7".repeat(32), sh = () => env.sheets["受付"];
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const last = () => msgText(lineCalls(env, "reply").pop().body.messages);
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "しろう", amount: 300, contact: "old@x.com:", note: "", image: IMG });
+  const row = () => env.run("findOrderRow")(sh(), o.receiptNo);
+  const cell = (name) => String(sh().getRange(row(), env.run("col")(name)).getValue());
+  const tk = String(sh().getRange(row(), env.run("TOKEN_COL")).getValue());
+  handle(o.lineText);
+  assert.strictEqual(env.run("fixInfo")(o.receiptNo, tk).ok, false, "何もしていないのに、入力し直しのページが開いている");
+  const p0 = lineCalls(env, "push").length;
+  handle("パスワードは Secret123x です");
+  assert.ok(last().indexOf("page=fix&no=" + encodeURIComponent(o.receiptNo)) >= 0 && last().indexOf("送らないでください") < 0, last());
+  assert.strictEqual(cell("ステータス"), "未対応", "勝手に状態を変えた");
+  assert.strictEqual(lineCalls(env, "push").length, p0, "「ログインできませんでした」まで送った");
+  assert.ok((JSON.stringify(env.sheets) + JSON.stringify(env.docStore) + JSON.stringify(discordCalls(env))).indexOf("Secret123x") < 0, "送られたパスワードが残っている");
+  assert.strictEqual(env.run("fixInfo")(o.receiptNo, "wrong").ok, false);
+  assert.strictEqual(env.run("fixInfo")(o.receiptNo, tk).ok, true);
+  assert.strictEqual(env.run("fixSubmit")(o.receiptNo, tk, "new@x.com:NewPass99").ok, true);
+  assert.strictEqual(cell("連絡先"), "new@x.com:NewPass99"); assert.strictEqual(cell("ステータス"), "未対応", "管理者の確認を飛ばして代行中にした");
+  assert.ok(discordCalls(env).map(c => (c.body && c.body.content) || "").join("\n").indexOf("お客さんが入力し直しました") >= 0);
+  assert.strictEqual(env.run("fixSubmit")(o.receiptNo, tk, "x@x.com:again").ok, false, "1回直したあとも、何回でも書き換えられる");
+  // 24時間すぎたら使えない
+  handle("pass: Another456y");
+  env.docStore["fixopen_" + o.receiptNo] = String(Date.now() - 25 * 3600000);
+  assert.strictEqual(env.run("fixInfo")(o.receiptNo, tk).ok, false, "24時間すぎても開いている");
+  // 納品済のあとは、リンクは出さずにフォームを案内する
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中"); env.run("workerDeliver")("workerpw", o.receiptNo);
+  handle("パスワードは Third789z です");
+  assert.ok(last().indexOf("page=fix") < 0 && last().indexOf("注文フォーム") >= 0, last());
+});
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
