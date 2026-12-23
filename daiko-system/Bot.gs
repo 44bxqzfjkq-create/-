@@ -348,16 +348,17 @@ function lineReplyQuick(replyToken, text, buttons) {
   return res.getResponseCode() === 200;
 }
 
-/** 画像＋文章で返事する（料金表の画像など）*/
+/** 画像（＋文章）で返事する。text が空なら画像だけ（料金表は画像だけ）*/
 function lineReplyWithImage(replyToken, imageUrl, text) {
   BOT_STATE.replied = true;
-  if (BOT_DRY_RUN) { Logger.log("   ボット＞ [画像] " + imageUrl + " / " + text.replace(/\n/g, " / ")); return true; }
+  text = String(text || "").trim();
+  if (BOT_DRY_RUN) { Logger.log("   ボット＞ [画像] " + imageUrl + (text ? " / " + text.replace(/\n/g, " / ") : "")); return true; }
   var res = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/reply", {
     method: "post", contentType: "application/json",
     headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
     payload: JSON.stringify({ replyToken: replyToken, messages: [
-      { type: "image", originalContentUrl: imageUrl, previewImageUrl: imageUrl },
-      { type: "text", text: clip(text, 4900) }] }),
+      { type: "image", originalContentUrl: imageUrl, previewImageUrl: imageUrl }]
+      .concat(text ? [{ type: "text", text: clip(text, 4900) }] : []) }),
     muteHttpExceptions: true
   });
   if (res.getResponseCode() !== 200) Logger.log("LINE返信エラー " + res.getResponseCode());
@@ -662,7 +663,8 @@ function handleTextMessage(userId, replyToken, rawText) {
     recordSource(userId, name, src);
     if (!src.rest) {
       var pimg = src.wantsPrice ? priceImageUrl(userId) : "";
-      var welcome = src.wantsPrice ? "👋 ありがとうございます！\n\n" + (pimg ? PRICE_IMAGE.SHORT : (matchFixedReply("料金") || BOT.SOURCE_WELCOME)) : BOT.SOURCE_WELCOME;
+      // 料金表は画像だけ（画像がないときだけ、文の料金表）
+      var welcome = !src.wantsPrice ? BOT.SOURCE_WELCOME : (pimg ? "" : "👋 ありがとうございます！\n\n" + (matchFixedReply("料金") || BOT.SOURCE_WELCOME));
       if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
       if (pimg) lineReplyWithImage(replyToken, pimg, welcome); else lineReply(replyToken, welcome);
       addHistory(userId, text, src.wantsPrice ? "（料金表を送りました）" : BOT.SOURCE_WELCOME);
@@ -1486,8 +1488,7 @@ var PRICE_IMAGE = {
   KEYS: ["料金"],
   DEFAULT_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/price.jpg",
   BY_SOURCE: { "TikTok": "PRICE_IMAGE_TIKTOK", "インスタ": "PRICE_IMAGE_INSTA", "X": "PRICE_IMAGE_X" },
-  // 画像があるときは、長い文の料金表の代わりに、この短い文をそえる（画像がないときは、今までどおり文の料金表）
-  SHORT: "👆 料金表です！\n\n💡 料金は1つあたりです\n例）ツムレベルMAX 3体\n　→ 300円×3＝900円\n\n➕ オプションは\n　 合計に足してください\n\n🛒 ご注文はメニューの\n「注文する」から！"
+  SHORT: "" // 料金表は画像だけで返す（画像がないときは、今までどおり文の料金表）
 };
 // 「流れ」も画像＋短い文で返す（画像を変えたいときは、スクリプト プロパティ FLOW_IMAGE_URL に入れる）
 var FLOW_IMAGE = {

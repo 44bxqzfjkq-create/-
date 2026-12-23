@@ -197,6 +197,7 @@ const BASE_PROPS = {
 const IMG = { dataUrl: "data:image/png;base64,iVBORw0KGgo=" };
 const lineCalls = (env, kind) => env.fetchLog.filter(c => c.url.indexOf("/message/" + kind) >= 0);
 const aiCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("api.anthropic.com") >= 0);
+const msgText = (ms) => { const t = ms.filter(m => m.text).pop(); return t ? t.text : ms.filter(m => m.type === "image").map(m => "[画像] " + m.originalContentUrl).join("\n"); };
 const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.test") >= 0);
 
 // ---------------- 1. 文章を調べる部分 ----------------
@@ -306,7 +307,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   const submit = (extra) => env.run("submitOrder")(Object.assign({ selected: ["コイン指定（5万〜2億）"], requester: "花子", amount: 300, contact: "a@b.com:secretPW99", note: "お願いします", image: IMG }, extra || {}));
   const handle = (uid, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(uid, "rt-" + Math.random(), text); };
   const sheet = () => env.sheets["受付"];
-  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages.filter(m => m.text).pop().text : ""; };
+  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? msgText(c[c.length - 1].body.messages) : ""; };
 
   let order;
   test("注文を送ると、受付番号とLINE用のリンクが返る", () => {
@@ -527,7 +528,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   const env = makeEnv(BASE_PROPS);
   env.run("setup")();
   const handle = (uid, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(uid, "rt", text); };
-  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages.filter(m => m.text).pop().text : ""; };
+  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? msgText(c[c.length - 1].body.messages) : ""; };
   const reviews = () => env.sheets["口コミ"].getRange(2, 1, Math.max(env.sheets["口コミ"].getLastRow() - 1, 1), 5).getValues().filter(r => r[2]);
   const finish = (uid, contact) => {
     const o = env.run("submitOrder")({ selected: ["BAN保証"], requester: "花子", amount: 300, contact, note: "", image: IMG });
@@ -605,7 +606,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   const env = makeEnv(BASE_PROPS);
   env.run("setup")();
   const handle = (uid, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(uid, "rt", text); };
-  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages.filter(m => m.text).pop().text : ""; };
+  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? msgText(c[c.length - 1].body.messages) : ""; };
   const ai = (o) => env.aiQueue.push({ text: JSON.stringify(Object.assign({ reply: "OKです", need_staff: false, closing: false, summary: "要約" }, o)) });
 
   test("IDやパスワードは、AIに送らず・記録にも会話の記憶にも残さない", () => {
@@ -746,7 +747,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(r1, r0, "担当者待ちなのに、すぐ返事をした");
     assert.ok(!env.docStore["staffdue_U7"], "2回目の自動の連絡を予約した");
     handle("U7", "料金"); // 決まった返事は、担当者待ちでも返る
-    assert.ok(lastReply().indexOf("料金表") >= 0);
+    assert.ok(lastReply().indexOf("price.jpg") >= 0);
 
     const inq = env.run("adminInquiries")("adminpw");
     assert.ok(inq.ok && inq.list.some(q => q.uid === "U7" && q.summary === "返金希望"), JSON.stringify(inq));
@@ -774,7 +775,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(aiCalls(env).length, n + 30, "上限を超えてもAIを呼んだ");
     assert.ok(lastReply().indexOf("混み合って") >= 0, lastReply());
     handle("U2", "料金"); // 決まった返事は使える
-    assert.ok(lastReply().indexOf("料金表") >= 0);
+    assert.ok(lastReply().indexOf("price.jpg") >= 0);
   });
   test("Discordの通知に、お客さんの文章の@が入っても、全員宛メンションにならない", () => {
     env.aiQueue.push({ error: 500 });
@@ -884,7 +885,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   env.run("setup")();
   const submit = (extra) => env.run("submitOrder")(Object.assign({ selected: ["BAN保証"], requester: "太郎", amount: 300, contact: "x@y.com:pw" + Math.random(), note: "", image: IMG }, extra || {}));
   const handle = (uid, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(uid, "rt", text); };
-  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages.filter(m => m.text).pop().text : ""; };
+  const lastReply = () => { const c = lineCalls(env, "reply"); return c.length ? msgText(c[c.length - 1].body.messages) : ""; };
 
   test("フォーム：長すぎる入力・大きすぎる写真・ありえない金額は受け付けない", () => {
     assert.strictEqual(submit({ requester: "あ".repeat(51) }).ok, false);
@@ -973,7 +974,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     post(env, "secretkey", [msg("U1", "料金", "e3")]);
     post(env, "secretkey", [msg("U1", "料金", "e3")]);
     assert.strictEqual(lineCalls(env, "reply").length, 1);
-    assert.ok(lineCalls(env, "reply")[0].body.messages.filter(m => m.text).pop().text.indexOf("料金表") >= 0);
+    assert.ok(msgText(lineCalls(env, "reply")[0].body.messages).indexOf("price.jpg") >= 0);
     assert.strictEqual(lineCalls(env, "reply")[0].headers.Authorization, "Bearer TOKEN");
   });
   test("テストモード：自分以外には返事しない／「ID確認」でIDを教える", () => {
@@ -1414,7 +1415,7 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
   const uid = (n) => "U" + String(n).padStart(32, "0");
   const mk = () => { const env = makeEnv(Object.assign({}, BASE_PROPS, { LINE_BASIC_ID: "@073vyqri" })); env.run("setup")(); return env; };
   const handle = (env, u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
-  const lastReply = (env) => { const c = lineCalls(env, "reply"); return c.length ? c[c.length - 1].body.messages.filter(m => m.text).pop().text : ""; };
+  const lastReply = (env) => { const c = lineCalls(env, "reply"); return c.length ? msgText(c[c.length - 1].body.messages) : ""; };
   const srcOf = (env, u) => { const sh = env.sheets["LINE記録"]; const row = env.run("findLineRow")(sh, u); return row ? [7, 8, 9].map(c => String(sh.getRange(row, c).getValue())) : null; };
 
   test("来た場所：あいさつ文を見分ける（絵文字なし・全角半角のちがい・続きの質問もOK）", () => {
@@ -1443,18 +1444,19 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     // あいさつのあとの質問には、ふつうに答える
     handle(env, uid(2), "Xを見て来ました！👋 料金");
     assert.strictEqual(srcOf(env, uid(2))[0], "X");
-    assert.ok(lastReply(env).indexOf("料金表") >= 0, lastReply(env));
+    assert.ok(lastReply(env).indexOf("price.jpg") >= 0, lastReply(env));
   });
   test("来た場所：リンクの文（料金表を見たいです）を送ると、記録して料金表を返す（画像があれば画像も）／前の文でも見分ける", () => {
     const env = mk();
     handle(env, uid(50), "TikTokを見て来ました！料金表を見たいです👋");
     assert.strictEqual(srcOf(env, uid(50))[0], "TikTok");
-    assert.ok(lastReply(env).indexOf("ありがとうございます") >= 0 && lastReply(env).indexOf("料金表") >= 0, lastReply(env));
+    assert.ok(lastReply(env).indexOf("price.jpg") >= 0, lastReply(env));
+    assert.strictEqual(lineCalls(env, "reply").pop().body.messages.length, 1, "料金表は画像だけ");
     assert.strictEqual(aiCalls(env).length, 0);
     env.run("PropertiesService").getScriptProperties().setProperty("PRICE_IMAGE_URL", "https://img.test/p.jpg");
     handle(env, uid(51), "インスタを見て来ました！料金表を見たいです👋");
     const m = lineCalls(env, "reply").pop().body.messages;
-    assert.strictEqual(m[0].type, "image"); assert.ok(m[1].text.indexOf("料金表") >= 0);
+    assert.strictEqual(m[0].type, "image"); assert.strictEqual(m[0].originalContentUrl, "https://img.test/p.jpg"); assert.strictEqual(m.length, 1);
     assert.strictEqual(srcOf(env, uid(51))[0], "インスタ");
     handle(env, uid(52), "Xを見て来ました！👋"); // ボタンや前のリンクの文
     assert.strictEqual(srcOf(env, uid(52))[0], "X");
@@ -1543,12 +1545,12 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.ok(text.indexOf("TikTok：LINEに来た 1人／注文 2件（1人）／売上 ¥800／客単価 ¥400") >= 0, text);
     assert.ok(text.indexOf("LINEとつながっていない注文：1件") >= 0, text);
   });
-  test("料金表・流れの画像：ふだんはGitHubの画像＋短い文で返す／PRICE_IMAGE_URL・来た場所ごとの画像があればそちらを使う", () => {
+  test("料金表・流れの画像：料金表は画像だけ・流れは画像＋短い文で返す／PRICE_IMAGE_URL・来た場所ごとの画像があればそちらを使う", () => {
     const env = mk();
     handle(env, uid(40), "料金");
     let d = lineCalls(env, "reply").pop().body.messages;
     assert.strictEqual(d[0].type, "image"); assert.ok(/^https:\/\/raw\.githubusercontent\.com\/.+\/price\.jpg$/.test(d[0].originalContentUrl), d[0].originalContentUrl);
-    assert.ok(d[1].text.indexOf("1つあたり") >= 0 && d[1].text.indexOf("━━") < 0, "画像があるのに長い文の料金表を送った: " + d[1].text);
+    assert.strictEqual(d.length, 1, "料金表は画像だけのはずなのに、文も送った");
     handle(env, uid(40), "流れ");
     d = lineCalls(env, "reply").pop().body.messages;
     assert.ok(/\/flow\.jpg$/.test(d[0].originalContentUrl)); assert.ok(d[1].text.indexOf("進捗") >= 0);
@@ -1561,7 +1563,7 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     handle(env, uid(40), "料金");
     let m = lineCalls(env, "reply").pop().body.messages;
     assert.strictEqual(m[0].type, "image"); assert.strictEqual(m[0].originalContentUrl, "https://img.test/all.jpg");
-    assert.ok(m[1].text.indexOf("料金表") >= 0);
+    assert.strictEqual(m.length, 1);
     handle(env, uid(41), "TikTokを見て来ました！👋");
     handle(env, uid(41), "料金");
     m = lineCalls(env, "reply").pop().body.messages;
@@ -1938,7 +1940,7 @@ test("通し：友だち追加→TikTokのリンク→料金・流れ→注文�
   // TikTokのリンクの文を送る → 記録＋料金表（画像＋短い文）
   say(U, "TikTokを見て来ました！料金表を見たいです👋");
   assert.deepStrictEqual(src(U), ["TikTok", ""]);
-  assert.strictEqual(last()[0].type, "image"); assert.ok(lastText().indexOf("1つあたり") >= 0, lastText());
+  assert.strictEqual(last()[0].type, "image"); assert.strictEqual(last().length, 1, "料金表は画像だけ");
   say(U, "流れ");
   assert.strictEqual(last()[0].type, "image");
   // 注文 → LINEで受付番号を送って結びつける
