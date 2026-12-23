@@ -73,8 +73,14 @@
         </div>
 
         <div class="field">
-          <label for="contact">代行するアカウント<span class="req">必須</span></label>
-          <input id="contact" type="text" placeholder="LINEのメールアドレス:パスワード" />
+          <label for="acMail">LINEのメールアドレス<span class="req">必須</span></label>
+          <input id="acMail" type="text" inputmode="email" placeholder="例）abc@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        </div>
+
+        <div class="field">
+          <label for="acPass">LINEのパスワード<span class="req">必須</span></label>
+          <input id="acPass" type="text" placeholder="LINEに登録しているパスワード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+          <div class="hint">大文字・小文字もそのまま入力してください。</div>
         </div>
 
         <div class="field">
@@ -184,17 +190,19 @@
         var chks = document.querySelectorAll(".menuChk");
         var selected = [];
         for (var i = 0; i < chks.length; i++) { if (chks[i].checked) selected.push(chks[i].value); }
+        var mail = document.getElementById("acMail").value.trim(), pass = document.getElementById("acPass").value.trim();
         var input = {
           selected: selected,
           requester: document.getElementById("requester").value,
           amount: document.getElementById("amount").value,
-          contact: document.getElementById("contact").value,
+          contact: mail + ":" + pass, // 保存の形は今までどおり「メールアドレス:パスワード」
           note: document.getElementById("note").value,
           image: photoData
         };
         if (!selected.length) { setMsg("商品を1つ以上選んでください。", true); return; }
         if (!input.requester.trim()) { setMsg("ご依頼者（LINE表示名）を入力してください。", true); return; }
-        if (!input.contact.trim()) { setMsg("代行するアカウントを入力してください。", true); return; }
+        if (!mail) { setMsg("LINEのメールアドレスを入力してください。", true); return; }
+        if (!pass) { setMsg("LINEのパスワードを入力してください。", true); return; }
         if (REQUIRE_PHOTO && !photoData) { setMsg("支払いの写真を添付してください。", true); return; }
 
         var btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "送信中..."; setMsg("");
@@ -231,7 +239,7 @@
         for (var i = 0; i < chks.length; i++) chks[i].checked = false;
         document.getElementById("requester").value = "";
         document.getElementById("amount").value = 0;
-        document.getElementById("contact").value = "";
+        document.getElementById("acMail").value = ""; document.getElementById("acPass").value = "";
         document.getElementById("note").value = "";
         document.getElementById("photo").value = ""; document.getElementById("preview").style.display = "none"; photoData = null;
         document.getElementById("doneCard").style.display = "none"; document.getElementById("formCard").style.display = "block";

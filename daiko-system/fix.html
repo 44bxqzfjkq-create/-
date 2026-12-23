@@ -51,9 +51,14 @@
         </div>
 
         <div class="field">
-          <label for="contact">代行するアカウント</label>
-          <input id="contact" type="text" placeholder="LINEのメールアドレス:パスワード" autocomplete="off" autocapitalize="off" spellcheck="false" />
-          <div class="hint">最初のご注文と同じ形で入力してください。</div>
+          <label for="acMail">LINEのメールアドレス</label>
+          <input id="acMail" type="text" inputmode="email" placeholder="例）abc@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        </div>
+
+        <div class="field">
+          <label for="acPass">LINEのパスワード</label>
+          <input id="acPass" type="text" placeholder="LINEに登録しているパスワード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+          <div class="hint">大文字・小文字もそのまま入力してください。</div>
         </div>
 
         <button id="sendBtn" onclick="onSend()">送信する</button>
@@ -82,8 +87,9 @@
       }).withFailureHandler(function(e){ showErr("通信エラー: " + (e && e.message ? e.message : e)); }).fixInfo(NO, TK);
 
       function onSend(){
-        var v = $("contact").value.trim();
-        if (!v) { $("msg").className = "msg error"; $("msg").textContent = "メールアドレスとパスワードを入力してください。"; return; }
+        var mail = $("acMail").value.trim(), pass = $("acPass").value.trim();
+        if (!mail || !pass) { $("msg").className = "msg error"; $("msg").textContent = "メールアドレスとパスワードを入力してください。"; return; }
+        var v = mail + ":" + pass;
         $("sendBtn").disabled = true; $("sendBtn").textContent = "送信中…";
         google.script.run.withSuccessHandler(function(r){
           if (r && r.ok) { $("formCard").style.display = "none"; $("doneCard").style.display = "block"; }
