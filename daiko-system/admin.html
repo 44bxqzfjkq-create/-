@@ -35,12 +35,28 @@
   .hint{font-size:12px;color:var(--sub);}
   #lmsg{height:70px;margin-top:6px;}
   .qignore{margin-left:auto;font-size:12px;color:var(--sub);text-decoration:underline;cursor:pointer;padding:8px 2px;}
+  .item .top{display:flex;align-items:center;gap:6px;} .item .nm{font-weight:800;font-size:16px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .item .mn{font-size:14px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .item .sub{font-size:11px;color:var(--sub);margin-top:2px;}
+  .badge{white-space:nowrap;font-weight:700;}
+  .tab .c{opacity:.7;font-size:12px;margin-left:3px;}
+  button.main{width:100%;padding:14px;font-size:17px;}
+  #obtns button{background:#fff;color:var(--text);border:1px solid var(--line);font-weight:600;font-size:14px;padding:8px 10px;}
+  details{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:10px 0;}
+  details>summary{padding:12px;font-weight:800;cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;}
+  details>summary::-webkit-details-marker{display:none;} details>summary::after{content:"▼";margin-left:auto;font-size:11px;color:var(--sub);} details[open]>summary::after{content:"▲";}
+  details>.in{padding:0 12px 12px;}
+  #inqBox{border-color:#f0c36d;background:#fffaf0;}
   #backBtn{display:none;}
   @media (max-width:700px){
-    .list{max-height:46vh;min-width:100%;} .detail{min-width:100%;scroll-margin-top:8px;}
-    #backBtn{display:inline-block;margin-bottom:8px;}
+    .wrap{padding:8px;} h2{font-size:18px;}
+    .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0;} .tile{min-width:0;padding:6px 4px;} .tile .v{font-size:17px;}
+    .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;} .tab{white-space:nowrap;padding:8px 14px;}
+    .list{max-height:none;min-width:100%;} .item{padding:12px;}
+    /* スマホ：依頼を押すと、くわしい内容が画面いっぱいに開く */
+    .detail{display:none;} .detail.open{display:block;position:fixed;top:0;left:0;right:0;bottom:0;z-index:10;overflow:auto;border-radius:0;border:0;min-width:0;}
+    #backBtn{display:block;width:100%;margin-bottom:10px;text-align:left;}
     .btns button{flex:1;} /* 指で押しやすいように、ボタンを横いっぱいに */
-    #sbtns button{flex:1 1 30%;} /* 状態のボタンは3つ＋2つに折り返す */
+    #obtns button{flex:1 1 30%;}
   }
 </style>
 </head>
@@ -55,21 +71,25 @@
 
   <div id="main" style="display:none">
     <div class="tiles" id="tiles"></div>
-    <div id="inqBox" style="display:none">
-      <div class="hint">🙋 担当者待ちのお問い合わせ（このお客さんにはボットが返事を止めています。お客さんから「ありがとう」などが来るか、3時間たつと、自動で対応済になります）</div>
-      <div id="inq"></div>
-    </div>
+    <details id="inqBox" style="display:none">
+      <summary id="inqSum"></summary>
+      <div class="in">
+        <div class="hint">この人たちには、ボットが返事を止めています。「ありがとう」などが来るか、3時間たつと、自動で対応済になります</div>
+        <div id="inq"></div>
+      </div>
+    </details>
     <div class="tabs" id="tabs"></div>
     <div class="layout">
       <div class="list" id="list"></div>
       <div class="detail">
         <div id="empty" class="hint">一覧から、依頼を選んでください</div>
         <div id="panel" style="display:none">
-          <button class="gray" id="backBtn">↑ 一覧に戻る</button>
+          <button class="gray" id="backBtn">← 一覧に戻る</button>
           <div style="font-weight:800;font-size:17px" id="title"></div>
           <div class="card" id="info"></div>
-          <div class="hint">状態を進める</div>
-          <div class="btns" id="sbtns"></div>
+          <div id="sbtns"></div>
+          <div class="hint" style="margin-top:10px">ほかの状態にする</div>
+          <div class="btns" id="obtns"></div>
           <div class="hint">お客さんにLINEで連絡する（LINEと結びついているお客さんだけ）</div>
           <textarea id="lmsg" placeholder="メッセージを入力"></textarea>
           <div class="btns"><button class="blue" id="sendBtn">LINEで送る</button></div>
@@ -77,7 +97,9 @@
         </div>
       </div>
     </div>
-    <div class="hint" style="margin-top:28px">🔧 たまに使う操作</div>
+    <details style="margin-top:24px">
+      <summary>🔧 その他の操作</summary>
+      <div class="in">
     <div class="btns" style="justify-content:flex-end">
       <span class="hint" id="salesFrom"></span>
       <button class="gray" id="undoSalesBtn" style="display:none">元に戻す</button>
@@ -89,6 +111,8 @@
       <div class="btns"><button id="wipeBtn" style="background:#c0392b">⚠️ すべての記録を削除</button></div>
       <div class="hint">注文・売上・LINE記録・口コミ・AI朝礼をすべて消します。進行中の注文があるときは消せません。</div>
     </div>
+      </div>
+    </details>
   </div>
 </div>
 
@@ -96,6 +120,7 @@
   var KEY = "", CUR = "", LIST = [], FILTER = "要対応", JUMP = false;
   var STATUSES = ["未対応", "代行中", "再入力待ち", "納品済", "完了"];
   var TABS = ["要対応", "未対応", "代行中", "再入力待ち", "納品済", "完了", "すべて"];
+  var NEXT = { "未対応": "代行中", "代行中": "納品済", "納品済": "完了" }; // 次にやること（大きいボタンにする）
 
   function $(id){ return document.getElementById(id); }
   function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
@@ -132,6 +157,7 @@
       if (!r || !r.ok) return;
       if (Array.prototype.some.call($("inq").querySelectorAll(".qmsg"), function(t){ return t.value || t === document.activeElement; })) return; // 返事を書いている途中は、書きかけを消さない
       $("inqBox").style.display = r.list.length ? "block" : "none";
+      $("inqSum").textContent = "🙋 返事待ちのお客さん：" + r.list.length + "人";
       $("inq").innerHTML = r.list.map(function(q, i){
         return '<div class="card" data-uid="' + esc(q.uid) + '">' +
           '<div><b>' + esc(q.name) + '</b>　<span class="hint">' + esc(q.time) + (q.receiptNo ? '　' + esc(q.receiptNo) : '') + '</span></div>' +
@@ -164,7 +190,10 @@
   function renderAll(){ renderTabs(); renderList(); if (CUR) loadDetail(); }
 
   function renderTabs(){
-    $("tabs").innerHTML = TABS.map(function(t){ return '<span class="tab' + (t === FILTER ? " on" : "") + '" data-t="' + t + '">' + t + '</span>'; }).join("");
+    $("tabs").innerHTML = TABS.map(function(t){
+      var n = LIST.filter(function(o){ return t === "すべて" || (t === "要対応" ? o.status !== "完了" : o.status === t); }).length;
+      return '<span class="tab' + (t === FILTER ? " on" : "") + '" data-t="' + t + '">' + t + '<span class="c">' + n + '</span></span>';
+    }).join("");
     Array.prototype.forEach.call($("tabs").querySelectorAll(".tab"), function(el){
       el.addEventListener("click", function(){ FILTER = el.getAttribute("data-t"); renderTabs(); renderList(); });
     });
@@ -180,9 +209,9 @@
     var items = LIST.filter(visible);
     $("list").innerHTML = items.map(function(o){
       return '<div class="item' + (o.no === CUR ? " sel" : "") + '" data-no="' + esc(o.no) + '">' +
-        '<span class="no">' + esc(o.no) + '</span><span class="badge s' + sidx(o.status) + '">' + esc(o.status) + '</span>' +
-        (o.line ? '' : '<span class="nolink">LINE未連携</span>') +
-        '<br><small>' + esc(o.requester) + '　' + esc(o.menu) + '</small></div>';
+        '<div class="top"><span class="nm">' + esc(o.requester) + '</span><span class="badge s' + sidx(o.status) + '">' + esc(o.status) + '</span></div>' +
+        '<div class="mn">' + esc(o.menu) + '</div>' +
+        '<div class="sub">' + esc(o.no) + (o.line ? '' : '<span class="nolink">LINE未連携</span>') + '</div></div>';
     }).join("") || '<div class="item hint">該当する依頼はありません</div>';
     Array.prototype.forEach.call($("list").querySelectorAll(".item[data-no]"), function(el){
       el.addEventListener("click", function(){ CUR = el.getAttribute("data-no"); JUMP = true; renderList(); loadDetail(); });
@@ -202,18 +231,21 @@
         row("金額", yen(d["金額"])) + row("代行アカウント", d["連絡先"]) + row("備考", d["備考"] || "なし") + photo +
         row("LINE連携", r.line ? "済み" : "まだ（お客さんがLINEに受付番号を送るまで通知できません）") +
         (r.fixUrl ? '<div><b>入力し直し用リンク</b>（お客さんに送る用）：<br><input type="text" readonly value="' + esc(r.fixUrl) + '" style="width:100%;font-size:12px;padding:6px" onclick="this.select()"></div>' : '');
-      $("sbtns").innerHTML = STATUSES.map(function(s){
-        var cls = s === d["ステータス"] ? "gray" : (s === "代行中" ? "amber" : "");
-        return '<button class="' + cls + '" data-s="' + s + '"' + (s === d["ステータス"] ? " disabled" : "") + '>' + s + (s === "未対応" ? "に戻す" : "にする") + '</button>';
+      var cur = d["ステータス"], next = NEXT[cur];
+      function lbl(s){ return s + (s === "未対応" ? "に戻す" : "にする"); }
+      $("sbtns").innerHTML = next ? '<button class="main" data-s="' + next + '">▶ ' + lbl(next) + '</button>'
+        : '<div class="hint">' + (cur === "再入力待ち" ? "⏳ お客さんの入力し直しを待っています" : "✅ この依頼は完了しています") + '</div>';
+      $("obtns").innerHTML = STATUSES.filter(function(s){ return s !== cur && s !== next; }).map(function(s){
+        return '<button data-s="' + s + '">' + lbl(s) + '</button>';
       }).join("");
-      Array.prototype.forEach.call($("sbtns").querySelectorAll("button[data-s]"), function(b){
+      Array.prototype.forEach.call($("panel").querySelectorAll("button[data-s]"), function(b){
         b.addEventListener("click", function(){ setStatus(b.getAttribute("data-s")); });
       });
-      if (JUMP) { JUMP = false; if (window.innerWidth <= 700) document.querySelector(".detail").scrollIntoView({ behavior: "smooth" }); }
+      if (JUMP) { JUMP = false; document.querySelector(".detail").classList.add("open"); document.querySelector(".detail").scrollTop = 0; }
     }).adminDetail(KEY, CUR);
   }
 
-  $("backBtn").addEventListener("click", function(){ $("tabs").scrollIntoView({ behavior: "smooth" }); });
+  $("backBtn").addEventListener("click", function(){ document.querySelector(".detail").classList.remove("open"); });
   $("resetSalesBtn").addEventListener("click", function(){
     if (!confirm("売上の数字（今日の売上・今月の売上・まとめ・AI朝礼）を、今から0で数え直します。\n注文の履歴は消えません。\nよろしいですか？")) return;
     google.script.run.withSuccessHandler(function(r){ if (r && r.ok) loadStats(); else alert("リセットできませんでした"); }).adminResetSales(KEY, false);
@@ -269,7 +301,7 @@
 
   function refresh(){
     google.script.run.withSuccessHandler(function(r){
-      if (r && r.ok) { LIST = r.list; renderList(); if (CUR) loadDetail(); }
+      if (r && r.ok) { LIST = r.list; renderTabs(); renderList(); if (CUR) loadDetail(); }
     }).adminList(KEY);
     loadStats();
   }
