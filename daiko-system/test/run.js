@@ -1989,6 +1989,38 @@ test("短い言い回し：「料金表」「値段は？」「頼み方」「�
   assert.strictEqual(lineCalls(env, "reply").length, r + 2, "担当者待ちの人の「メニューください」「料金表」に答えていない");
 });
 
+// ---------------- 5k5. フォームからの送り直し（パスワードを直した）は、新しい依頼にしない ----------------
+test("フォームの送り直し：同じメール・同じメニューでパスワードだけ違う → 新しい依頼を作らず、前の依頼のアカウントを入れ替える", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const sh = () => env.sheets["受付"], rows = () => sh().getLastRow() - 1;
+  const sub = (contact, menu, t) => { env.cacheStore = env.cacheStore || {}; return env.run("submitOrder")({ selected: [menu || "ツムレベルMAX 1体"], requester: "ろくろう", amount: 300, contact, note: "", image: IMG }); };
+  const embeds = () => discordCalls(env).filter(c => c.body && c.body.embeds).length;
+  const a = sub("re@x.com:wrongpass1");
+  assert.ok(a.ok); assert.strictEqual(rows(), 1); const e0 = embeds();
+  const b = sub("RE@x.com:rightpass2"); // メールは大文字小文字がちがっても同じ人
+  assert.ok(b.ok, JSON.stringify(b));
+  assert.strictEqual(rows(), 1, "送り直しなのに、新しい依頼を作った");
+  assert.strictEqual(b.receiptNo, a.receiptNo); assert.strictEqual(b.lineText, a.lineText);
+  assert.strictEqual(embeds(), e0, "送り直しなのに、依頼のチャンネルにもう1回知らせた");
+  const row = env.run("findOrderRow")(sh(), a.receiptNo);
+  assert.strictEqual(String(sh().getRange(row, env.run("col")("連絡先")).getValue()), "RE@x.com:rightpass2");
+  assert.strictEqual(String(sh().getRange(row, env.run("col")("ステータス")).getValue()), "未対応");
+  assert.ok(discordCalls(env).map(c => (c.body && c.body.content) || "").join("\n").indexOf("送り直しました") >= 0);
+  // 再入力待ちのときに送り直したら、代行者ページに戻る
+  env.run("adminSetStatus")("adminpw", a.receiptNo, "代行中"); env.run("workerLoginFail")("workerpw", a.receiptNo);
+  sub("re@x.com:thirdpass3");
+  assert.strictEqual(rows(), 1); assert.strictEqual(env.run("workerList")("workerpw").list.length, 1, "送り直したのに、代行者ページに戻っていない");
+  assert.strictEqual(env.run("workerList")("workerpw").list[0].fixed, true);
+  // 新しい依頼になるもの：ちがうメニュー／ちがうメール／まったく同じ中身（同じ商品をもう1つ）／納品のあと
+  sub("re@x.com:thirdpass3", "プレミアムBOX完売"); assert.strictEqual(rows(), 2, "ちがうメニューなのに、まとめた");
+  sub("other@x.com:pw123456"); assert.strictEqual(rows(), 3, "ちがう人なのに、まとめた");
+  Object.keys(env.cacheStore).forEach(k => { if (k.indexOf("sub_") === 0) delete env.cacheStore[k]; }); // 60秒の押しすぎ止めを外す
+  sub("re@x.com:thirdpass3"); assert.strictEqual(rows(), 4, "まったく同じ中身（同じ商品をもう1つ）なのに、まとめた");
+  env.run("workerDeliver")("workerpw", a.receiptNo);
+  [1, 2, 3, 4].forEach(i => { const r = i + 1; if (String(sh().getRange(r, env.run("col")("ステータス")).getValue()) !== "納品済") sh().getRange(r, env.run("col")("ステータス")).setValue("完了"); });
+  sub("re@x.com:fourthpass4"); assert.strictEqual(rows(), 5, "納品のあとの注文なのに、前の依頼にまとめた");
+});
+
 // ---------------- 5k3. 保留：いったん横に置く ----------------
 test("保留：代行者ページから消えて、お客さんには何も届かない／「進捗」には確認中と答える／元に戻せる", () => {
   const env = makeEnv(BASE_PROPS); env.run("setup")();

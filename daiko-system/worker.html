@@ -25,6 +25,8 @@
   .code{display:flex;gap:6px;margin-top:8px;}
   .code input{flex:1;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:16px;}
   .code button{background:#d99a00;}
+  .cp{display:flex;align-items:center;gap:8px;margin:8px 0;} .cp>div{flex:1;min-width:0;word-break:break-all;} .cp b{display:block;font-size:12px;color:var(--sub);}
+  .cp .v{font-size:16px;user-select:all;-webkit-user-select:all;} button.copy{flex:none;padding:9px 12px;font-size:14px;background:#2b6cb0;}
 </style>
 </head>
 <body>
@@ -63,11 +65,31 @@
     }).withFailureHandler(function(e){ $("lerr").textContent = "エラー: " + (e && e.message ? e.message : e); }).workerList(KEY);
   }
 
+
+  /** 「メール:パスワード」を分けて、それぞれにコピーのボタンを付ける */
+  function acct(a){
+    var m = /^([^:：\s]+)[:：\s]+([\s\S]*)$/.exec(String(a || "")), mail = m ? m[1] : String(a || ""), pass = m ? m[2] : "";
+    function line(l, v){ return '<div class="cp"><div><b>' + l + '</b><span class="v">' + esc(v) + '</span></div><button class="copy" data-copy="' + esc(v) + '">コピー</button></div>'; }
+    return line("メールアドレス", mail) + (pass ? line("パスワード", pass) : "");
+  }
+  document.addEventListener("click", function(e){
+    var b = e.target; if (!b || !b.getAttribute || b.getAttribute("data-copy") === null) return;
+    var t = b.getAttribute("data-copy");
+    function done(ok){ b.textContent = ok ? "✓ コピーした" : "長押しでコピー"; setTimeout(function(){ b.textContent = "コピー"; }, 1500); }
+    function fallback(){ // ページの中に仮の入力欄を作ってコピーする（古いやり方。新しいやり方が使えないとき用）
+      var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta);
+      ta.focus(); ta.select(); ta.setSelectionRange(0, 99999);
+      var ok = false; try { ok = document.execCommand("copy"); } catch (err) {}
+      document.body.removeChild(ta); done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){ done(true); }, fallback); else fallback();
+  });
+
   function render(list){
     $("list").innerHTML = list.map(function(o){
       return '<div class="card"><div class="no">' + esc(o.no) + (o.fixed ? '<span class="fixed">🔁 お客さんが入力し直しました</span>' : '') + '</div>' +
         '<div class="f"><b>内容</b>' + esc(o.menu) + '</div>' +
-        '<div class="f"><b>代行するアカウント</b>' + esc(o.account) + '</div>' +
+        acct(o.account) +
         '<div class="f"><b>備考</b>' + esc(o.note || "なし") + '</div>' +
         (o.started
           ? '<div class="started">▶ 代行中（お客さんに知らせ済み）</div>' +

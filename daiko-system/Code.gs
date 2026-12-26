@@ -197,6 +197,16 @@ function submitOrder(input) {
   try {
     result = lockRun(function () {
       var now = new Date();
+      // 同じ人がパスワードなどを直してフォームから送り直したとき：新しい依頼は作らず、前の依頼のアカウントだけ入れ替える
+      var dup = findResubmitRow(sheet, account, chosen.join(", "));
+      if (dup) {
+        var was = normStatus(sheet.getRange(dup, col("ステータス")).getValue());
+        sheet.getRange(dup, col("連絡先")).setValue(account);
+        sheet.getRange(dup, FIX_COL).setValue((Number(sheet.getRange(dup, FIX_COL).getValue()) || 0) + 1);
+        if (was === "再入力待ち") sheet.getRange(dup, col("ステータス")).setValue("代行中");
+        return { row: dup, resubmit: true, was: was, token: String(sheet.getRange(dup, TOKEN_COL).getValue()),
+          record: { "受付番号": String(sheet.getRange(dup, col("受付番号")).getValue()) } };
+      }
       var receiptNo = generateReceiptNo(sheet, now);
       var photoUrl = hasImage ? savePhotoToDrive(input.image, receiptNo) : "";
       var record = {
@@ -220,8 +230,16 @@ function submitOrder(input) {
   cache.put(sig, "1", 60);
   cache.put("orders_10m", String(burst + 1), 600);
 
-  try { notifyDiscord(result.record, result.row); }
-  catch (e) { Logger.log("Discord通知に失敗: " + e); }
+  if (result.resubmit) {
+    try {
+      orderNotice(sheet, result.row, "🔁 " + result.record["受付番号"] + " のお客さんが、フォームからアカウントを送り直しました。新しい依頼は作らず、前の依頼のアカウントを入れ替えました" +
+        (result.was === "再入力待ち" ? "（代行者ページに戻っています）" : "（状態は「" + result.was + "」のまま）"), false);
+      if (result.was === "再入力待ち") ticketOnStatus(sheet, result.row, "代行中");
+    } catch (e) { Logger.log("送り直しの通知に失敗: " + e); }
+  } else {
+    try { notifyDiscord(result.record, result.row); }
+    catch (e) { Logger.log("Discord通知に失敗: " + e); }
+  }
 
   var receiptNo2 = result.record["受付番号"];
   var lineText = "受付番号 " + receiptNo2 + " コード " + result.token.substring(0, 6);
@@ -254,6 +272,27 @@ function savePhotoToDrive(image, receiptNo) {
   var file = folder.createFile(blob);
   try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
   return file.getUrl();
+}
+
+/**
+ * フォームからの「送り直し」の相手を探す：同じメールアドレス・同じメニューで、まだ納品していない24時間以内の依頼のうち、
+ * アカウントの中身（パスワードなど）が違うもの。なければ 0。
+ * まったく同じ中身のときは、同じ商品をもう1つ頼んだのかもしれないので、今までどおり新しい依頼にする
+ */
+function findResubmitRow(sheet, account, menu) {
+  var last = sheet.getLastRow();
+  if (last < 2 || typeof accountKey !== "function") return 0;
+  var key = accountKey(account);
+  if (!key) return 0;
+  var since = Utilities.formatDate(new Date(Date.now() - 24 * 3600000), CONFIG.TIMEZONE, "yyyy/MM/dd HH:mm:ss"); // 文字のまま比べる（時差でずれないように）
+  var v = sheet.getRange(2, 1, last - 1, CONFIG.HEADER.length).getValues();
+  for (var i = v.length - 1; i >= 0; i--) {
+    var st = normStatus(v[i][col("ステータス") - 1]), old = String(v[i][col("連絡先") - 1]);
+    if (st === "納品済" || st === "完了" || String(v[i][col("希望メニュー") - 1]) !== menu) continue;
+    if (fmtCell(v[i][col("受付日時") - 1]) < since || old === account || accountKey(old) !== key) continue;
+    return i + 2;
+  }
+  return 0;
 }
 
 // ===== Discord（「知らせる」専用）=====

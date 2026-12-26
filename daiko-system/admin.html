@@ -44,6 +44,8 @@
   details>summary{padding:12px;font-weight:800;cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;}
   details>summary::-webkit-details-marker{display:none;} details>summary::after{content:"▼";margin-left:auto;font-size:11px;color:var(--sub);} details[open]>summary::after{content:"▲";}
   details>.in{padding:0 12px 12px;}
+  .cp{display:flex;align-items:center;gap:8px;margin:8px 0;} .cp>div{flex:1;min-width:0;word-break:break-all;} .cp b{display:block;font-size:12px;color:var(--sub);}
+  .cp .v{font-size:16px;user-select:all;-webkit-user-select:all;} button.copy{flex:none;padding:9px 12px;font-size:14px;background:#2b6cb0;}
   #backBtn{display:none;}
   @media (max-width:700px){
     .wrap{padding:8px;} h2{font-size:18px;}
@@ -176,6 +178,26 @@
 
   function row(l, v){ return '<div><b>' + esc(l) + '</b>：' + esc(v) + '</div>'; }
 
+  /** 「メール:パスワード」を分けて、それぞれにコピーのボタンを付ける */
+  function acct(a){
+    var m = /^([^:：\s]+)[:：\s]+([\s\S]*)$/.exec(String(a || "")), mail = m ? m[1] : String(a || ""), pass = m ? m[2] : "";
+    function line(l, v){ return '<div class="cp"><div><b>' + l + '</b><span class="v">' + esc(v) + '</span></div><button class="copy" data-copy="' + esc(v) + '">コピー</button></div>'; }
+    return line("メールアドレス", mail) + (pass ? line("パスワード", pass) : "");
+  }
+  document.addEventListener("click", function(e){
+    var b = e.target; if (!b || !b.getAttribute || b.getAttribute("data-copy") === null) return;
+    var t = b.getAttribute("data-copy");
+    function done(ok){ b.textContent = ok ? "✓ コピーした" : "長押しでコピー"; setTimeout(function(){ b.textContent = "コピー"; }, 1500); }
+    function fallback(){ // ページの中に仮の入力欄を作ってコピーする（古いやり方。新しいやり方が使えないとき用）
+      var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta);
+      ta.focus(); ta.select(); ta.setSelectionRange(0, 99999);
+      var ok = false; try { ok = document.execCommand("copy"); } catch (err) {}
+      document.body.removeChild(ta); done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(function(){ done(true); }, fallback); else fallback();
+  });
+
+
   function loadDetail(){
     google.script.run.withSuccessHandler(function(r){
       if (!r || !r.ok) return;
@@ -184,7 +206,7 @@
       $("title").textContent = d["受付番号"] + "（" + d["ステータス"] + "）";
       var photo = d["支払い写真"] ? '<div><b>支払い写真</b>：<a href="' + esc(d["支払い写真"]) + '" target="_blank" rel="noopener">写真を開く</a></div>' : row("支払い写真", "なし");
       $("info").innerHTML = row("依頼者(LINE名)", d["依頼者"]) + row("受付日時", d["受付日時"]) + row("希望メニュー", d["希望メニュー"]) +
-        row("金額", yen(d["金額"])) + row("代行アカウント", d["連絡先"]) + row("備考", d["備考"] || "なし") + photo +
+        row("金額", yen(d["金額"])) + acct(d["連絡先"]) + row("備考", d["備考"] || "なし") + photo +
         row("LINE連携", r.line ? "済み" : "まだ（お客さんがLINEに受付番号を送るまで通知できません）") +
         (r.fixUrl ? '<div><b>入力し直し用リンク</b>（お客さんに送る用）：<br><input type="text" readonly value="' + esc(r.fixUrl) + '" style="width:100%;font-size:12px;padding:6px" onclick="this.select()"></div>' : '');
       var cur = d["ステータス"], next = NEXT[cur];
