@@ -718,6 +718,28 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     handle(U, "わかりました！");
     assert.ok(!env.docStore["staffdue_" + U], "相づちのあとも、自動の連絡が残っている");
   });
+  test("担当者待ち：お礼・相づちが来たら自動で「担当者対応済」／3時間なにも来なければ自動で戻す（「対応済」を押さなくていい）", () => {
+    const st = (u) => { const sh = env.sheets["LINE記録"]; return String(sh.getRange(env.run("findLineRow")(sh, u), 4).getValue()); };
+    const A = "U" + "5".repeat(32), B = "U" + "6".repeat(32), C = "U" + "4".repeat(32);
+    [A, B, C].forEach(u => { ai({ reply: "x", need_staff: true, summary: "質問" }); handle(u, "年末も対応してますか？"); assert.strictEqual(st(u), "担当者待ち"); });
+    handle(A, "ありがとうございました！");
+    assert.strictEqual(st(A), "担当者対応済", "お礼が来たのに、担当者待ちのまま");
+    const n = aiCalls(env).length;
+    ai({ reply: "はい、承ります。", summary: "再開" });
+    handle(A, "別の質問です");
+    assert.strictEqual(aiCalls(env).length, n + 1, "対応済に戻ったのに、ボットが再開しない");
+    // B：3時間以上なにも来ていない → 自動で戻す。C：まだ1時間 → そのまま
+    const sh = env.sheets["LINE記録"], jst = (ms) => new Date(Date.now() - ms + 9 * 3600000).toISOString().slice(0, 16).replace(/-/g, "/").replace("T", " ");
+    sh.getRange(env.run("findLineRow")(sh, B), 1).setValue(jst(3.1 * 3600000));
+    sh.getRange(env.run("findLineRow")(sh, C), 1).setValue(jst(1 * 3600000));
+    const p = lineCalls(env, "push").length;
+    env.run("sendDueStaffNotices")();
+    assert.strictEqual(st(B), "担当者対応済", "3時間たっても担当者待ちのまま");
+    assert.strictEqual(st(C), "担当者待ち", "まだ1時間なのに戻した");
+    assert.ok(!env.docStore["staffdue_" + B], "戻したのに、自動の連絡が残っている");
+    assert.strictEqual(lineCalls(env, "push").length, p, "戻すときに、お客さんに何か送った");
+    env.run("adminResolveInquiry")("adminpw", C);
+  });
   test("担当者待ちのお客さんの「ありがとうございました」では、15分後の「担当者から連絡します」を送らない", () => {
     const U = "U" + "9".repeat(32);
     ai({ reply: "x", need_staff: true, summary: "質問" });
@@ -743,7 +765,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.ok(discordCalls(env).pop().body.content.indexOf("いつ連絡もらえますか") >= 0);
     // 自動のお知らせはもう送った → そのあと何を送ってきても、返事も自動の連絡もしない（あなたがLINEのアプリで話していても割り込まない）
     delete env.docStore["staffdue_U7"];
-    for (const t of ["まだですか", "おーい", "はい"]) handle("U7", t);
+    for (const t of ["まだですか", "おーい", "あのー"]) handle("U7", t);
     const r1 = lineCalls(env, "reply").length;
     assert.strictEqual(r1, r0, "担当者待ちなのに、すぐ返事をした");
     assert.ok(!env.docStore["staffdue_U7"], "2回目の自動の連絡を予約した");
@@ -758,7 +780,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(env.run("adminSendLineInquiry")("adminpw", "U7", "確認しました、返金します").ok, true);
     assert.strictEqual(lineCalls(env, "push")[p].body.to, "U7");
     const r2 = lineCalls(env, "reply").length;
-    handle("U7", "わかりました");
+    handle("U7", "えっと");
     assert.strictEqual(lineCalls(env, "reply").length, r2, "管理ページから返信した直後なのに「確認中」を送った");
     assert.strictEqual(env.run("adminResolveInquiry")("adminpw", "U7").ok, true);
     assert.ok(!env.run("adminInquiries")("adminpw").list.some(q => q.uid === "U7"));

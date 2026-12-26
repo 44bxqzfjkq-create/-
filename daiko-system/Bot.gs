@@ -23,6 +23,7 @@ var BOT = {
   SHEET_LINE: "LINE記録",
   STAFF_REPLY: "🙋 担当者から連絡します！\n少しだけお待ちください🙏",
   STAFF_LATE: "🙋 お待たせしています\n担当者から連絡します！\n少しだけお待ちください🙏",
+  STAFF_RELEASE_HOURS: 3,   // 担当者待ちのまま、お客さんからこの時間何も来なければ、自動で「担当者対応済」に戻す（「対応済」を押さなくていい）
   STAFF_NOTICE_MINUTES: 15, // 担当者行きになってから、この時間あなたが来なければ「担当者から連絡します」を送る（5分ごとの係なので、実際は15〜20分）
   CRED_REPLY: "📝 メールアドレスと\nパスワードは\n注文フォームに\n入力してください🙏\n\n↩️ 今のメッセージは\n送信取消でOKです",
   CRED_FIX_REPLY: "🔑 アカウントの入力は\nこちらからどうぞ👇\n", // このあとに入力し直しのリンクを付ける
@@ -727,9 +728,10 @@ function handleTextMessage(userId, replyToken, rawText) {
   //    返事はしない。自動の「担当者から連絡します」は、担当者行きになったときの1回だけ（あなたがLINEのアプリで話していても割り込まない）
   var ack = looksLikeAck(text);
   if (rec.status === "担当者待ち") {
+    // 「ありがとう」「わかりました」→ あなたと話がついている。自動で「担当者対応済」に戻す（ボットが再開）。
+    // 自動の「担当者から連絡します」は送らない・Discordにも知らせない
+    if (closing || ack) { upsertLineRecord(userId, name, { status: "担当者対応済" }); cancelStaffNotice(userId); return; }
     upsertLineRecord(userId, name, {});
-    // 「ありがとう」「わかりました」→ あなたと話がついている。自動の「担当者から連絡します」は送らない・Discordにも知らせない
-    if (closing || ack) { cancelStaffNotice(userId); return; }
     if (staffPingAllowed(userId)) notifyStaff(name, orders, text, "担当者待ちのお客さんから、続けてメッセージが届きました（10分に1回だけ知らせます）", userId);
     return;
   }
@@ -1621,6 +1623,7 @@ function claimPage(token) {
 
 /** 5分ごと：時間が来た「担当者から連絡します」を送る */
 function sendDueStaffNotices() {
+  try { releaseStaleStaffWaits(); } catch (e) { Logger.log("担当者待ちの自動解除に失敗: " + e); }
   try { pollTicketReplies(); } catch (e) { Logger.log("チケットの返事の確認に失敗: " + e); } // チケットに書いた返事をLINEへ（同じ5分ごとの係で動かす）
   var store = PropertiesService.getDocumentProperties(), all = store.getProperties(), now = Date.now(), sent = 0;
   Object.keys(all).forEach(function (k) {
@@ -1638,6 +1641,21 @@ function sendDueStaffNotices() {
     }
   });
   return sent;
+}
+/** 担当者待ちのまま3時間、お客さんから何も来ていない人を、自動で「担当者対応済」に戻す（押し忘れで、ボットが黙り続けないように）*/
+function releaseStaleStaffWaits() {
+  var sh = lineSheet(), last = sh.getLastRow(), n = 0;
+  if (last < 2) return 0;
+  // 日時は「yyyy/MM/dd HH:mm」の文字のまま比べる（時刻に直すと、時差でずれることがあるため）
+  var limit = Utilities.formatDate(new Date(Date.now() - BOT.STAFF_RELEASE_HOURS * 3600000), CONFIG.TIMEZONE, "yyyy/MM/dd HH:mm");
+  var v = sh.getRange(2, 1, last - 1, 6).getValues();
+  for (var i = 0; i < v.length; i++) {
+    if (String(v[i][3]) !== "担当者待ち" || fmtCell(v[i][0]).slice(0, 16) > limit) continue;
+    sh.getRange(i + 2, 4).setValue("担当者対応済");
+    cancelStaffNotice(String(v[i][5]));
+    n++;
+  }
+  return n;
 }
 function ensureStaffNoticeTrigger() {
   var cache = CacheService.getScriptCache();

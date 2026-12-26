@@ -34,6 +34,14 @@
   .btns{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;}
   .hint{font-size:12px;color:var(--sub);}
   #lmsg{height:70px;margin-top:6px;}
+  .qignore{margin-left:auto;font-size:12px;color:var(--sub);text-decoration:underline;cursor:pointer;padding:8px 2px;}
+  #backBtn{display:none;}
+  @media (max-width:700px){
+    .list{max-height:46vh;min-width:100%;} .detail{min-width:100%;scroll-margin-top:8px;}
+    #backBtn{display:inline-block;margin-bottom:8px;}
+    .btns button{flex:1;} /* 指で押しやすいように、ボタンを横いっぱいに */
+    #sbtns button{flex:1 1 30%;} /* 状態のボタンは3つ＋2つに折り返す */
+  }
 </style>
 </head>
 <body>
@@ -47,22 +55,17 @@
 
   <div id="main" style="display:none">
     <div class="tiles" id="tiles"></div>
-    <div class="btns" style="justify-content:flex-end">
-      <span class="hint" id="salesFrom"></span>
-      <button class="gray" id="undoSalesBtn" style="display:none">元に戻す</button>
-      <button class="gray" id="resetSalesBtn">💴 売上をリセット</button>
-      <button class="gray" id="eraseBtn">🧹 完了した注文の個人情報を消す</button>
-    </div>
     <div id="inqBox" style="display:none">
-      <div class="hint">🙋 担当者待ちのお問い合わせ（このお客さんにはボットが返事を止めています。対応が終わったら「対応済にする」を押すと、ボットが再開します）</div>
+      <div class="hint">🙋 担当者待ちのお問い合わせ（このお客さんにはボットが返事を止めています。お客さんから「ありがとう」などが来るか、3時間たつと、自動で対応済になります）</div>
       <div id="inq"></div>
     </div>
     <div class="tabs" id="tabs"></div>
     <div class="layout">
       <div class="list" id="list"></div>
       <div class="detail">
-        <div id="empty" class="hint">← 左の一覧から、依頼を選んでください</div>
+        <div id="empty" class="hint">一覧から、依頼を選んでください</div>
         <div id="panel" style="display:none">
+          <button class="gray" id="backBtn">↑ 一覧に戻る</button>
           <div style="font-weight:800;font-size:17px" id="title"></div>
           <div class="card" id="info"></div>
           <div class="hint">状態を進める</div>
@@ -74,7 +77,14 @@
         </div>
       </div>
     </div>
-    <div style="margin-top:28px;padding:12px;border:1px solid #f1b0a8;border-radius:10px;background:#fff6f5">
+    <div class="hint" style="margin-top:28px">🔧 たまに使う操作</div>
+    <div class="btns" style="justify-content:flex-end">
+      <span class="hint" id="salesFrom"></span>
+      <button class="gray" id="undoSalesBtn" style="display:none">元に戻す</button>
+      <button class="gray" id="resetSalesBtn">💴 売上をリセット</button>
+      <button class="gray" id="eraseBtn">🧹 完了した注文の個人情報を消す</button>
+    </div>
+    <div style="margin-top:12px;padding:12px;border:1px solid #f1b0a8;border-radius:10px;background:#fff6f5">
       <div class="hint">⚠️ 危険な操作（元に戻せません）</div>
       <div class="btns"><button id="wipeBtn" style="background:#c0392b">⚠️ すべての記録を削除</button></div>
       <div class="hint">注文・売上・LINE記録・口コミ・AI朝礼をすべて消します。進行中の注文があるときは消せません。</div>
@@ -83,7 +93,7 @@
 </div>
 
 <script>
-  var KEY = "", CUR = "", LIST = [], FILTER = "要対応";
+  var KEY = "", CUR = "", LIST = [], FILTER = "要対応", JUMP = false;
   var STATUSES = ["未対応", "代行中", "再入力待ち", "納品済", "完了"];
   var TABS = ["要対応", "未対応", "代行中", "再入力待ち", "納品済", "完了", "すべて"];
 
@@ -120,13 +130,14 @@
   function loadInquiries(){
     google.script.run.withSuccessHandler(function(r){
       if (!r || !r.ok) return;
+      if (Array.prototype.some.call($("inq").querySelectorAll(".qmsg"), function(t){ return t.value || t === document.activeElement; })) return; // 返事を書いている途中は、書きかけを消さない
       $("inqBox").style.display = r.list.length ? "block" : "none";
       $("inq").innerHTML = r.list.map(function(q, i){
         return '<div class="card" data-uid="' + esc(q.uid) + '">' +
           '<div><b>' + esc(q.name) + '</b>　<span class="hint">' + esc(q.time) + (q.receiptNo ? '　' + esc(q.receiptNo) : '') + '</span></div>' +
           '<div>' + esc(q.summary || "（要約なし）") + '</div>' +
           '<textarea class="qmsg" placeholder="お客さんへの返事（LINEで届きます）" style="height:56px;margin-top:6px"></textarea>' +
-          '<div class="btns"><button class="blue qsend">LINEで送る</button><button class="qdone">対応済にする</button><button class="gray qignore">🚫 無視する</button><span class="hint qres"></span></div></div>';
+          '<div class="btns"><button class="blue qsend">LINEで送る</button><button class="qdone">✅ 対応済</button><a class="qignore">🚫 無視する</a></div><div class="hint qres"></div></div>';
       }).join("");
       Array.prototype.forEach.call($("inq").querySelectorAll(".card[data-uid]"), function(card){
         var uid = card.getAttribute("data-uid"), res = card.querySelector(".qres");
@@ -140,7 +151,6 @@
           }).withFailureHandler(function(e){ res.textContent = "エラー: " + (e && e.message ? e.message : e); }).adminSendLineInquiry(KEY, uid, t);
         });
         card.querySelector(".qdone").addEventListener("click", function(){
-          if (!confirm("このお客さんを「対応済」にして、ボットの返事を再開します。よろしいですか？")) return;
           google.script.run.withSuccessHandler(function(){ loadInquiries(); }).adminResolveInquiry(KEY, uid);
         });
         card.querySelector(".qignore").addEventListener("click", function(){
@@ -175,7 +185,7 @@
         '<br><small>' + esc(o.requester) + '　' + esc(o.menu) + '</small></div>';
     }).join("") || '<div class="item hint">該当する依頼はありません</div>';
     Array.prototype.forEach.call($("list").querySelectorAll(".item[data-no]"), function(el){
-      el.addEventListener("click", function(){ CUR = el.getAttribute("data-no"); renderList(); loadDetail(); });
+      el.addEventListener("click", function(){ CUR = el.getAttribute("data-no"); JUMP = true; renderList(); loadDetail(); });
     });
   }
 
@@ -199,9 +209,11 @@
       Array.prototype.forEach.call($("sbtns").querySelectorAll("button[data-s]"), function(b){
         b.addEventListener("click", function(){ setStatus(b.getAttribute("data-s")); });
       });
+      if (JUMP) { JUMP = false; if (window.innerWidth <= 700) document.querySelector(".detail").scrollIntoView({ behavior: "smooth" }); }
     }).adminDetail(KEY, CUR);
   }
 
+  $("backBtn").addEventListener("click", function(){ $("tabs").scrollIntoView({ behavior: "smooth" }); });
   $("resetSalesBtn").addEventListener("click", function(){
     if (!confirm("売上の数字（今日の売上・今月の売上・まとめ・AI朝礼）を、今から0で数え直します。\n注文の履歴は消えません。\nよろしいですか？")) return;
     google.script.run.withSuccessHandler(function(r){ if (r && r.ok) loadStats(); else alert("リセットできませんでした"); }).adminResetSales(KEY, false);
