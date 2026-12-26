@@ -37,7 +37,7 @@ var BOT = {
   MENU_REPLY: "📱 下のボタンから\n選んでください😊",
   MENU_BUTTONS: [
     { label: "💴 料金表", text: "料金" }, { label: "📋 注文の流れ", text: "流れ" }, { label: "📝 注文する", text: "注文したい" },
-    { label: "❓ よくある質問", text: "質問" }, { label: "⭐ 実績・口コミ", text: "実績" }
+    { label: "❓ よくある質問", text: "質問" }, { label: "⭐ 実績・口コミ", text: "実績" }, { label: "⚠️ 注意事項", text: "注意事項" }
   ],
   ORDER_REPLY: "📝 ご注文はこちらから👇\n",
   SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
@@ -301,6 +301,7 @@ function intentKey(text) {
   if (/(流れ|注文方法|頼み方|たのみ方|やり方|買い方|手順)/.test(t)) return "流れ";
   if (/(実績|口コミ|くちこみ|評判|レビュー)/.test(t)) return "実績";
   if (/(よくある質問|faq)/.test(t)) return "質問";
+  if (/(注意事項|注意点|二要素|2要素|二段階|2段階)/.test(t)) return "注意事項";
   if (/(注文したい|注文する|注文します|注文お願い|頼みたい|依頼したい|買いたい|^注文$|^依頼$)/.test(t)) return "注文";
   if (/(メニュー|めにゅー)/.test(t)) return "メニュー";
   return "";
@@ -1533,7 +1534,7 @@ var PRICE_IMAGE = {
 var FLOW_IMAGE = {
   KEYS: ["流れ"],
   DEFAULT_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/flow.jpg",
-  SHORT: "👆 ご注文の流れです！\n\n📊 進み具合は\n「進捗」と送ると\n確認できます"
+  SHORT: "👆 ご注文の流れです！\n\n⚠️ ご注文の前に\n「注意事項」と送って\nご確認ください\n\n📊 進み具合は\n「進捗」と送ると\n確認できます"
 };
 /** 決まった返事に付ける画像（{ url, short }。付けないときは null）*/
 function replyImageFor(text, userId) {

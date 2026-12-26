@@ -1977,7 +1977,11 @@ test("短い言い回し：「料金表」「値段は？」「頼み方」「�
   handle("頼み方は？");
   assert.ok(/flow\.jpg$/.test(last()[0].originalContentUrl));
   handle("メニューください");
-  assert.deepStrictEqual(Array.from(last()[0].quickReply.items).map(i => i.action.text), ["料金", "流れ", "注文したい", "質問", "実績"]);
+  assert.deepStrictEqual(Array.from(last()[0].quickReply.items).map(i => i.action.text), ["料金", "流れ", "注文したい", "質問", "実績", "注意事項"]);
+  handle("注意事項");
+  ["二要素認証", "メールアドレス", "2.14億", "自己責任", "BAN保証"].forEach(w => assert.ok(msgText(last()).indexOf(w) >= 0, w + " が注意事項にない"));
+  assert.strictEqual(k("二要素認証って何？"), "注意事項");
+  assert.ok(env.run("buildManual")().indexOf("二要素認証") >= 0 && env.run("buildManual")().indexOf("2.14億") >= 0, "AIのマニュアルに注意事項がない");
   handle("注文したい");
   assert.ok(msgText(last()).indexOf("https://script.google.com/macros/s/TEST/exec") >= 0, msgText(last()));
   assert.strictEqual(aiCalls(env).length, 0, "決まった返事で済むのに、AIを使った");
