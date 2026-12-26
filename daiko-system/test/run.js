@@ -1483,7 +1483,8 @@ test("Discordのテスト：入っているチャンネルにだけ送り、入�
     assert.strictEqual(srcOf(env, uid(51))[0], "インスタ");
     handle(env, uid(52), "Xを見て来ました！👋"); // ボタンや前のリンクの文
     assert.strictEqual(srcOf(env, uid(52))[0], "X");
-    assert.ok(lastReply(env).indexOf("下のメニューから") >= 0, lastReply(env));
+    assert.ok(lastReply(env).indexOf("下のボタンから") >= 0, lastReply(env));
+    assert.ok(lineCalls(env, "reply").pop().body.messages[0].quickReply.items.some(i => i.action.text === "料金"), "押せるボタンが付いていない");
   });
   test("友だち追加のとき：来た場所がわからない人にだけ、ボタンで「どこで知りましたか？」と聞く", () => {
     const env = mk();
@@ -1959,6 +1960,33 @@ test("LINEにパスワードを送ってきた：進行中の注文があれば�
   env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中"); env.run("workerDeliver")("workerpw", o.receiptNo);
   handle("パスワードは Third789z です");
   assert.ok(last().indexOf("page=fix") < 0 && last().indexOf("注文フォーム") >= 0, last());
+});
+
+// ---------------- 5k4. メニューのボタンを見つけられず、文字で打ってくる人 ----------------
+test("短い言い回し：「料金表」「値段は？」「頼み方」「メニューください」「注文したい」に、AIを使わずすぐ答える（担当者待ちでも）", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const U = "U" + "2".repeat(32), k = env.run("intentKey");
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const last = () => lineCalls(env, "reply").pop().body.messages;
+  [["料金表", "料金"], ["料金表ください", "料金"], ["値段は？", "料金"], ["いくらですか", "料金"], ["注文の流れ教えて", "流れ"], ["頼み方は？", "流れ"],
+   ["口コミ見たい", "実績"], ["メニューください", "メニュー"], ["注文したいです", "注文"], ["注文", "注文"]].forEach(([t, want]) => assert.strictEqual(k(t), want, t));
+  // 支払いの報告・困りごと・長い質問は拾わない（AIか担当者へ）
+  ["料金払いました", "料金送りました", "値段が違う", "料金安くして", "こんにちは", "料金表のBAN保証って何ですか？くわしく"].forEach(t => assert.strictEqual(k(t), "", t));
+  handle("料金表");
+  assert.strictEqual(last().length, 1); assert.strictEqual(last()[0].type, "image");
+  handle("頼み方は？");
+  assert.ok(/flow\.jpg$/.test(last()[0].originalContentUrl));
+  handle("メニューください");
+  assert.deepStrictEqual(Array.from(last()[0].quickReply.items).map(i => i.action.text), ["料金", "流れ", "注文したい", "質問", "実績"]);
+  handle("注文したい");
+  assert.ok(msgText(last()).indexOf("https://script.google.com/macros/s/TEST/exec") >= 0, msgText(last()));
+  assert.strictEqual(aiCalls(env).length, 0, "決まった返事で済むのに、AIを使った");
+  // 担当者待ちの人にも答える（前は黙っていた）
+  env.aiQueue.push({ text: JSON.stringify({ reply: "x", need_staff: true, summary: "質問" }) });
+  handle("土曜の夜も対応してますか？");
+  const r = lineCalls(env, "reply").length;
+  handle("メニューください"); handle("料金表");
+  assert.strictEqual(lineCalls(env, "reply").length, r + 2, "担当者待ちの人の「メニューください」「料金表」に答えていない");
 });
 
 // ---------------- 5k3. 保留：いったん横に置く ----------------

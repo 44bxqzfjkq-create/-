@@ -32,7 +32,14 @@ var BOT = {
   DONE_REPLY: "🎉 確認できました！\nありがとうございます🙌\n\n✅ これで完了です！",
   THANKS_REPLY: "😊 こちらこそ\nありがとうございます！\n\n気になることがあれば\nお気軽にどうぞ💬",
   REVIEW_THANKS: "⭐ 感想ありがとう\nございます！\n\nとても励みになります😊\nまたいつでも\nお待ちしております",
-  SOURCE_WELCOME: "👋 ありがとうございます！\n\n📱 下のメニューから\nご注文・ご相談が\nできます😊",
+  SOURCE_WELCOME: "👋 ありがとうございます！\n\n📱 下のボタンから\nご注文・ご相談が\nできます😊",
+  // メニューの場所がわからない人のために、文字の上に出る押せるボタン（押すと、その言葉が送られる）
+  MENU_REPLY: "📱 下のボタンから\n選んでください😊",
+  MENU_BUTTONS: [
+    { label: "💴 料金表", text: "料金" }, { label: "📋 注文の流れ", text: "流れ" }, { label: "📝 注文する", text: "注文したい" },
+    { label: "❓ よくある質問", text: "質問" }, { label: "⭐ 実績・口コミ", text: "実績" }
+  ],
+  ORDER_REPLY: "📝 ご注文はこちらから👇\n",
   SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
   LINE_WIDTH: 14,           // スマホの吹き出し1行に収める幅（全角で14文字ぶん）
@@ -280,6 +287,23 @@ function matchFixedReply(text) {
     return String(body).replace(/\{\{料金表\}\}/g, buildPriceListForLine()).replace(/\{\{実績\}\}/g, buildAchievements());
   }
   return null;
+}
+
+/**
+ * 短い言い回しを、決まった返事の合言葉に直す（「料金表ください」→「料金」、「頼み方は？」→「流れ」）。
+ * メニューのボタンを見つけられずに、文字で打ってくる人のため。長い文・困りごと・支払いの報告は、ここでは拾わない（AIか担当者へ）
+ */
+function intentKey(text) {
+  var t = normalizeText(text).toLowerCase();
+  if (!t || t.length > 12) return "";
+  if (/(払|送っ|送り|振込|振り込|入金|済|違|ちが|おかしい|高い|高く|安く|まけ|返金|キャンセル)/.test(t)) return "";
+  if (/(料金|値段|ねだん|価格|金額|いくら|何円)/.test(t)) return "料金";
+  if (/(流れ|注文方法|頼み方|たのみ方|やり方|買い方|手順)/.test(t)) return "流れ";
+  if (/(実績|口コミ|くちこみ|評判|レビュー)/.test(t)) return "実績";
+  if (/(よくある質問|faq)/.test(t)) return "質問";
+  if (/(注文したい|注文する|注文します|注文お願い|頼みたい|依頼したい|買いたい|^注文$|^依頼$)/.test(t)) return "注文";
+  if (/(メニュー|めにゅー)/.test(t)) return "メニュー";
+  return "";
 }
 
 function statusMessage(status) {
@@ -669,7 +693,7 @@ function handleTextMessage(userId, replyToken, rawText) {
       // 料金表は画像だけ（画像がないときだけ、文の料金表）
       var welcome = !src.wantsPrice ? BOT.SOURCE_WELCOME : (pimg ? "" : "👋 ありがとうございます！\n\n" + (matchFixedReply("料金") || BOT.SOURCE_WELCOME));
       if (name === "（名前不明）") { var fl = friendAddUrl(); if (fl) welcome += BOT.SOURCE_ADD_FRIEND + "\n" + fl; } // まだ友だちでない人
-      if (pimg) lineReplyWithImage(replyToken, pimg, welcome); else lineReply(replyToken, welcome);
+      if (pimg) lineReplyWithImage(replyToken, pimg, welcome); else lineReplyQuick(replyToken, welcome, BOT.MENU_BUTTONS);
       addHistory(userId, text, src.wantsPrice ? "（料金表を送りました）" : BOT.SOURCE_WELCOME);
       if (src.wantsPrice) markPriceSeen(userId);
       return;
@@ -701,13 +725,21 @@ function handleTextMessage(userId, replyToken, rawText) {
   // 3. 進捗
   if (isProgressRequest(text)) { handleProgress(userId, replyToken, name, orders); return; }
   // 4. 決まった返事
-  var fixed = matchFixedReply(text);
+  //    「料金表ください」「値段は？」のような短い言い回しも、同じ返事にする（メニューのボタンを見つけられない人のため）
+  var fixed = matchFixedReply(text), ftext = text, intent = "";
+  if (!fixed) { intent = intentKey(text); if (intent) { fixed = matchFixedReply(intent); ftext = intent; } }
   if (fixed) {
-    var img = replyImageFor(text, userId);
+    var img = replyImageFor(ftext, userId);
     if (img) lineReplyWithImage(replyToken, img.url, img.short); else lineReply(replyToken, fixed);
     addHistory(userId, text, fixed);
     upsertLineRecord(userId, name, {});
-    if (PRICE_IMAGE.KEYS.indexOf(normalizeText(text)) >= 0) markPriceSeen(userId);
+    if (PRICE_IMAGE.KEYS.indexOf(normalizeText(ftext)) >= 0) markPriceSeen(userId);
+    return;
+  }
+  if (intent === "注文" || intent === "メニュー") { // 注文したい → フォームのリンク／メニュー → 押せるボタンで案内
+    if (intent === "注文") lineReply(replyToken, BOT.ORDER_REPLY + appUrl()); else lineReplyQuick(replyToken, BOT.MENU_REPLY, BOT.MENU_BUTTONS);
+    addHistory(userId, text, intent === "注文" ? "（注文フォームのリンクを送りました）" : "（メニューのボタンを出しました）");
+    upsertLineRecord(userId, name, {});
     return;
   }
   // 4b. 完了のあとに送ってくれた感想 → 口コミシートへ
