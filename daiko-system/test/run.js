@@ -1961,6 +1961,27 @@ test("LINEにパスワードを送ってきた：進行中の注文があれば�
   assert.ok(last().indexOf("page=fix") < 0 && last().indexOf("注文フォーム") >= 0, last());
 });
 
+// ---------------- 5k3. 保留：いったん横に置く ----------------
+test("保留：代行者ページから消えて、お客さんには何も届かない／「進捗」には確認中と答える／元に戻せる", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const U = "U" + "3".repeat(32);
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "ごろう", amount: 300, contact: "hold@x.com:pw1234", note: "", image: IMG });
+  handle(o.lineText);
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+  assert.strictEqual(env.run("workerList")("workerpw").list.length, 1);
+  const p = lineCalls(env, "push").length;
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o.receiptNo, "保留").ok, true);
+  assert.strictEqual(env.run("adminList")("adminpw").list[0].status, "保留");
+  assert.strictEqual(env.run("workerList")("workerpw").list.length, 0, "保留なのに、代行者ページに出ている");
+  assert.strictEqual(lineCalls(env, "push").length, p, "保留にしただけで、お客さんに何か送った");
+  handle("進捗");
+  assert.ok(msgText(lineCalls(env, "reply").pop().body.messages).indexOf("確認中") >= 0);
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+  assert.strictEqual(env.run("workerList")("workerpw").list.length, 1, "保留から戻したのに、代行者ページに出ない");
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o.receiptNo, "でたらめ").ok, false);
+});
+
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();

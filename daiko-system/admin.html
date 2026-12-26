@@ -27,7 +27,7 @@
   .item:hover,.item.sel{background:#eef6ee;}
   .no{font-weight:700;}
   .badge{font-size:11px;padding:2px 8px;border-radius:6px;background:#eee;margin-left:4px;}
-  .badge.s0{background:#ffe3e0;} .badge.s1{background:#fff0c2;} .badge.s2{background:#fde2c8;} .badge.s3{background:#dbeafe;} .badge.s4{background:#dcf5dc;}
+  .badge.s0{background:#ffe3e0;} .badge.s1{background:#fff0c2;} .badge.s2{background:#fde2c8;} .badge.s3{background:#dbeafe;} .badge.s4{background:#dcf5dc;} .badge.s5{background:#e5e7eb;}
   .nolink{font-size:11px;color:#b45309;margin-left:4px;}
   .card{background:#f8f9fb;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;font-size:14px;}
   .card div{margin:3px 0;word-break:break-all;} .card b{color:#555;}
@@ -109,8 +109,9 @@
 
 <script>
   var KEY = "", CUR = "", LIST = [], FILTER = "要対応", JUMP = false;
-  var STATUSES = ["未対応", "代行中", "再入力待ち", "納品済", "完了"];
-  var TABS = ["要対応", "未対応", "代行中", "再入力待ち", "納品済", "完了", "すべて"];
+  var STATUSES = ["未対応", "代行中", "再入力待ち", "納品済", "完了", "保留"];
+  var TABS = ["要対応", "未対応", "代行中", "再入力待ち", "納品済", "完了", "保留", "すべて"];
+  function todo(o){ return o.status !== "完了" && o.status !== "保留"; } // 「要対応」に出すもの（保留は「保留」のタブに移る）
   var NEXT = { "未対応": "代行中", "代行中": "納品済", "納品済": "完了" }; // 次にやること（大きいボタンにする）
 
   function $(id){ return document.getElementById(id); }
@@ -146,7 +147,7 @@
 
   function renderTabs(){
     $("tabs").innerHTML = TABS.map(function(t){
-      var n = LIST.filter(function(o){ return t === "すべて" || (t === "要対応" ? o.status !== "完了" : o.status === t); }).length;
+      var n = LIST.filter(function(o){ return t === "すべて" || (t === "要対応" ? todo(o) : o.status === t); }).length;
       return '<span class="tab' + (t === FILTER ? " on" : "") + '" data-t="' + t + '">' + t + '<span class="c">' + n + '</span></span>';
     }).join("");
     Array.prototype.forEach.call($("tabs").querySelectorAll(".tab"), function(el){
@@ -156,7 +157,7 @@
 
   function visible(o){
     if (FILTER === "すべて") return true;
-    if (FILTER === "要対応") return o.status !== "完了";
+    if (FILTER === "要対応") return todo(o);
     return o.status === FILTER;
   }
 
@@ -189,7 +190,7 @@
       var cur = d["ステータス"], next = NEXT[cur];
       function lbl(s){ return s + (s === "未対応" ? "に戻す" : "にする"); }
       $("sbtns").innerHTML = next ? '<button class="main" data-s="' + next + '">▶ ' + lbl(next) + '</button>'
-        : '<div class="hint">' + (cur === "再入力待ち" ? "⏳ お客さんの入力し直しを待っています" : "✅ この依頼は完了しています") + '</div>';
+        : '<div class="hint">' + ({ "再入力待ち": "⏳ お客さんの入力し直しを待っています", "保留": "⏸ 保留中です。再開するときは、下から状態を選んでください" }[cur] || "✅ この依頼は完了しています") + '</div>';
       $("obtns").innerHTML = STATUSES.filter(function(s){ return s !== cur && s !== next; }).map(function(s){
         return '<button data-s="' + s + '">' + lbl(s) + '</button>';
       }).join("");

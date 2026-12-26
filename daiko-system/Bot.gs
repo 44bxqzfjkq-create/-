@@ -289,6 +289,7 @@ function statusMessage(status) {
     case "再入力待ち": return "🔑 ご入力のアカウントで\nログインできなかったため\n入力し直しを\nお願いしています🙏";
     case "納品済": return "🎁 納品が完了しています！\nご確認のうえ\n「OK」「ありがとう」と\n送ってください😊";
     case "完了": return "✅ 完了しています。\nご利用ありがとう\nございました🙏";
+    case "保留": return "🔍 ただいま確認中です。\n少しお待ちください🙏";
     default: return "🔍 確認中です。";
   }
 }
