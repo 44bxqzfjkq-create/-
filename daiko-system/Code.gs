@@ -811,7 +811,7 @@ function dailySummary() {
   var ai = "";
   try { ai = "\n" + aiUsageText(ymd); } catch (e) {}
   notifyAdmin("📊 昨日のまとめ(" + ymd + ")\n件数: " + cnt + "件\n売上: ¥" + sum.toLocaleString("ja-JP") + "\n対応待ち(未対応・代行中・再入力待ち): " + pending + "件" +
-    "\n担当者待ちのお客さん: " + waiting + "人" + (waiting ? "（終わったら管理ページで「対応済」に）\n" + appUrl() + "?page=admin" : "") +
+    "\n担当者待ちのお客さん: " + waiting + "人" + (waiting ? "（LINEで返事をしてください。3時間たつと自動で戻ります）" : "") +
     (left === null ? "" : "\nLINEの今月の残り送信数: " + (left === Infinity ? "上限なし" : left + "通")) + ai);
 }
 

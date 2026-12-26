@@ -647,7 +647,7 @@ function notifyStaff(name, orders, text, reason, userId) {
                    : "\n\n✍️ 返事は、LINE公式アカウントのチャットか管理ページから送ってください"));
   }
   notifyStaffChannel(staffHeader(name, no) + "\n" + (BOT_DRY_RUN ? "【テスト】" : "") + "🙋 担当者の対応が必要です\n理由: " + reason +
-    "\nメッセージ: " + safeForLog(text) + "\n" + (ticket ? "🎫 " + ticketUrl(ticket.thread) : appUrl() + "?page=admin") + claim);
+    "\nメッセージ: " + safeForLog(text) + "\n" + (ticket ? "🎫 " + ticketUrl(ticket.thread) : "💬 返事はLINE公式アカウントのチャットから") + claim);
 }
 
 // ===================================================================
@@ -1614,7 +1614,7 @@ function claimPage(token) {
     'button{font-size:20px;padding:16px 28px;border:0;border-radius:12px;background:#0b2350;color:#fff}p{font-size:17px;line-height:1.6}</style></head><body>' +
     '<p>💬 今からこのお客さんに<br>LINEで返事をしますか？</p><button id="b" onclick="go()">対応する</button><p id="m"></p>' +
     '<script>function go(){var b=document.getElementById("b");b.disabled=true;b.textContent="…";' +
-    'google.script.run.withSuccessHandler(function(r){b.style.display="none";document.getElementById("m").innerHTML=r&&r.ok?"✅ OK！自動のメッセージは送りません。<br>LINEで返事をしてね。<br>終わったら管理ページで「対応済」を押してください。":"⚠️ "+((r&&r.reason)||"見つかりませんでした");})' +
+    'google.script.run.withSuccessHandler(function(r){b.style.display="none";document.getElementById("m").innerHTML=r&&r.ok?"✅ OK！自動のメッセージは送りません。<br>LINEで返事をしてね。":"⚠️ "+((r&&r.reason)||"見つかりませんでした");})' +
     '.withFailureHandler(function(){b.disabled=false;b.textContent="対応する";document.getElementById("m").textContent="通信エラー。もう一度押してください";})' +
     '.claimStaffNotice(' + JSON.stringify(token) + ');}</script></body></html>';
   return HtmlService.createHtmlOutput(html).setTitle("対応する").addMetaTag("viewport", "width=device-width, initial-scale=1")
@@ -1637,7 +1637,7 @@ function sendDueStaffNotices() {
       sent++;
       try { ticketNoteUser(uid, "⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、お客さんに「担当者から連絡します」を送りました"); } catch (e) {}
       var rec = getLineRecord(uid);
-      notifyStaffChannel(staffHeader(rec.name, rec.receiptNo) + "\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、" + noMention(rec.name || "お客さん") + "さんに「担当者から連絡します」を送りました。返事をお願いします🙏\n" + appUrl() + "?page=admin");
+      notifyStaffChannel(staffHeader(rec.name, rec.receiptNo) + "\n⏰ " + BOT.STAFF_NOTICE_MINUTES + "分たったので、" + noMention(rec.name || "お客さん") + "さんに「担当者から連絡します」を送りました。LINEで返事をお願いします🙏");
     }
   });
   return sent;

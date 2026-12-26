@@ -34,7 +34,6 @@
   .btns{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;}
   .hint{font-size:12px;color:var(--sub);}
   #lmsg{height:70px;margin-top:6px;}
-  .qignore{margin-left:auto;font-size:12px;color:var(--sub);text-decoration:underline;cursor:pointer;padding:8px 2px;}
   .item .top{display:flex;align-items:center;gap:6px;} .item .nm{font-weight:800;font-size:16px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .item .mn{font-size:14px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .item .sub{font-size:11px;color:var(--sub);margin-top:2px;}
   .badge{white-space:nowrap;font-weight:700;}
@@ -45,7 +44,6 @@
   details>summary{padding:12px;font-weight:800;cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;}
   details>summary::-webkit-details-marker{display:none;} details>summary::after{content:"▼";margin-left:auto;font-size:11px;color:var(--sub);} details[open]>summary::after{content:"▲";}
   details>.in{padding:0 12px 12px;}
-  #inqBox{border-color:#f0c36d;background:#fffaf0;}
   #backBtn{display:none;}
   @media (max-width:700px){
     .wrap{padding:8px;} h2{font-size:18px;}
@@ -71,13 +69,6 @@
 
   <div id="main" style="display:none">
     <div class="tiles" id="tiles"></div>
-    <details id="inqBox" style="display:none">
-      <summary id="inqSum"></summary>
-      <div class="in">
-        <div class="hint">この人たちには、ボットが返事を止めています。「ありがとう」などが来るか、3時間たつと、自動で対応済になります</div>
-        <div id="inq"></div>
-      </div>
-    </details>
     <div class="tabs" id="tabs"></div>
     <div class="layout">
       <div class="list" id="list"></div>
@@ -149,42 +140,6 @@
       $("salesFrom").textContent = s.salesFrom ? "売上は " + s.salesFrom.slice(0, 16) + " から数えています" : "";
       $("undoSalesBtn").style.display = s.salesFrom ? "inline-block" : "none";
     }).adminStats(KEY);
-    loadInquiries();
-  }
-
-  function loadInquiries(){
-    google.script.run.withSuccessHandler(function(r){
-      if (!r || !r.ok) return;
-      if (Array.prototype.some.call($("inq").querySelectorAll(".qmsg"), function(t){ return t.value || t === document.activeElement; })) return; // 返事を書いている途中は、書きかけを消さない
-      $("inqBox").style.display = r.list.length ? "block" : "none";
-      $("inqSum").textContent = "🙋 返事待ちのお客さん：" + r.list.length + "人";
-      $("inq").innerHTML = r.list.map(function(q, i){
-        return '<div class="card" data-uid="' + esc(q.uid) + '">' +
-          '<div><b>' + esc(q.name) + '</b>　<span class="hint">' + esc(q.time) + (q.receiptNo ? '　' + esc(q.receiptNo) : '') + '</span></div>' +
-          '<div>' + esc(q.summary || "（要約なし）") + '</div>' +
-          '<textarea class="qmsg" placeholder="お客さんへの返事（LINEで届きます）" style="height:56px;margin-top:6px"></textarea>' +
-          '<div class="btns"><button class="blue qsend">LINEで送る</button><button class="qdone">✅ 対応済</button><a class="qignore">🚫 無視する</a></div><div class="hint qres"></div></div>';
-      }).join("");
-      Array.prototype.forEach.call($("inq").querySelectorAll(".card[data-uid]"), function(card){
-        var uid = card.getAttribute("data-uid"), res = card.querySelector(".qres");
-        card.querySelector(".qsend").addEventListener("click", function(){
-          var t = card.querySelector(".qmsg").value.trim();
-          if (!t) return;
-          res.textContent = "送信中...";
-          google.script.run.withSuccessHandler(function(r){
-            if (r && r.ok) { card.querySelector(".qmsg").value = ""; res.textContent = "送信しました。"; }
-            else { res.textContent = "送れませんでした：" + ((r && r.reason) || ""); }
-          }).withFailureHandler(function(e){ res.textContent = "エラー: " + (e && e.message ? e.message : e); }).adminSendLineInquiry(KEY, uid, t);
-        });
-        card.querySelector(".qdone").addEventListener("click", function(){
-          google.script.run.withSuccessHandler(function(){ loadInquiries(); }).adminResolveInquiry(KEY, uid);
-        });
-        card.querySelector(".qignore").addEventListener("click", function(){
-          if (!confirm("嫌がらせなどのため、このお客さんにはボットが一切反応しないようにします。\n（解除は「LINE記録」シートのステータスを「ボット対応」に戻す）\nよろしいですか？")) return;
-          google.script.run.withSuccessHandler(function(){ loadInquiries(); }).adminIgnoreInquiry(KEY, uid);
-        });
-      });
-    }).adminInquiries(KEY);
   }
 
   function renderAll(){ renderTabs(); renderList(); if (CUR) loadDetail(); }
