@@ -20,6 +20,7 @@
       .hint{font-size:12px;color:var(--sub);margin-top:6px;}
       .notice{background:#fff8e6;border:1px solid #f0c36d;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
       .notice ul{margin:4px 0 10px;padding-left:18px;} .notice ul:last-child{margin-bottom:0;} .notice li{margin:3px 0;}
+      .game{font-weight:800;margin:14px 0 6px;} .game:first-child{margin-top:0;}
       .menu-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;font-size:15px;cursor:pointer;}
       .menu-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;}
       .receipt-note{background:#eef6ee;border:1px dashed #b7d7b8;color:var(--accent-d);border-radius:8px;padding:10px 12px;font-size:13px;}
@@ -42,7 +43,7 @@
   <body>
     <div class="wrap">
       <h1><?= appTitle ?></h1>
-      <p class="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
+      <p class="lead" id="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
 
       <div class="card" id="formCard">
         <div class="field">
@@ -51,20 +52,20 @@
         </div>
 
         <div class="field">
-          <label for="requester">ご依頼者（LINEの表示名）<span class="req">必須</span></label>
+          <label for="requester"><span id="reqLabel">ご依頼者</span>（LINEの表示名）<span class="req">必須</span></label>
           <input id="requester" type="text" placeholder="LINEの表示名を入力してください" />
         </div>
 
         <div class="field">
           <label>ご希望の商品<span class="req">必須</span></label>
           <div id="menuList"></div>
-          <div class="hint">ほしい商品にチェックを入れてください（複数OK）。</div>
+          <div class="hint" id="menuHint">ほしい商品にチェックを入れてください（複数OK）。</div>
         </div>
 
         <div class="field">
           <label for="amount">合計金額<span class="req">必須</span></label>
           <input id="amount" type="number" inputmode="numeric" min="0" step="1" value="0" />
-          <div class="hint">選んだ商品の合計が自動計算されます（手入力で変更可）。</div>
+          <div class="hint" id="amountHint">選んだ商品の合計が自動計算されます（手入力で変更可）。</div>
         </div>
 
         <div class="field">
@@ -74,6 +75,7 @@
           <a class="pay-btn" href="https://paypay.ne.jp/" target="_blank" rel="noopener">お支払いはこちら</a>
         </div>
 
+        <div id="tsumOnly"><!-- ツムツム代行のときだけ出す（アカウント販売のページでは隠す）-->
         <div class="field notice">
           <b>✅ 代行前の確認</b>
           <ul>
@@ -98,6 +100,8 @@
           <input id="acPass" type="text" placeholder="LINEに登録しているパスワード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
           <div class="hint">大文字・小文字もそのまま入力してください。</div>
         </div>
+
+        </div><!-- /tsumOnly -->
 
         <div class="field">
           <label for="note">備考<span class="opt">任意</span></label>
@@ -142,6 +146,7 @@
 
     <script id="menusData" type="application/json"><?!= menusJson ?></script>
     <script id="reqPhotoData" type="application/json"><?!= requirePhoto ?></script>
+    <script id="shopData" type="application/json"><?!= shopJson ?></script>
     <script>
       var MENUS = {};
       var REQUIRE_PHOTO = false;
@@ -149,9 +154,32 @@
       try { REQUIRE_PHOTO = JSON.parse(document.getElementById("reqPhotoData").textContent || "false"); } catch (e) {}
 
       var photoData = null;
+      // アカウント販売のページ（?page=shop）のときは、在庫のある商品の一覧が入る。ふつうの注文フォームでは null
+      var SHOP = null;
+      try { SHOP = JSON.parse(document.getElementById("shopData").textContent || "null"); } catch (e) {}
+
+      function buildShop(list){
+        document.getElementById("lead").innerHTML = "買いたいアカウントを<b>1つ</b>選んで、お支払いのあとに送信してください。";
+        document.getElementById("reqLabel").textContent = "ご購入者";
+        document.getElementById("menuHint").textContent = "1回のご注文で、1つ選べます。お支払いを確認したあと、LINEでお渡しします。";
+        document.getElementById("tsumOnly").style.display = "none";
+        document.getElementById("amount").readOnly = true;
+        document.getElementById("amountHint").textContent = "選んだ商品の金額が、自動で入ります。";
+        if (!SHOP.length) { list.innerHTML = '<div class="err">ただいま在庫がありません🙏 入荷までお待ちください。</div>'; document.getElementById("submitBtn").disabled = true; return; }
+        var game = "";
+        SHOP.forEach(function(p, i){
+          if (p.game !== game) { game = p.game; var h = document.createElement("div"); h.className = "game"; h.textContent = "🎮 " + game; list.appendChild(h); }
+          var row = document.createElement("label"); row.className = "menu-row";
+          var rb = document.createElement("input"); rb.type = "radio"; rb.name = "shopItem"; rb.value = i; rb.className = "shopChk";
+          rb.addEventListener("change", function(){ document.getElementById("amount").value = p.price; });
+          var span = document.createElement("span"); span.textContent = p.name + "　¥" + Number(p.price).toLocaleString("ja-JP") + "（残り" + p.left + "）";
+          row.appendChild(rb); row.appendChild(span); list.appendChild(row);
+        });
+      }
 
       (function(){
         var list = document.getElementById("menuList");
+        if (SHOP) { buildShop(list); return; }
         var keys = Object.keys(MENUS);
         if (!keys.length) { list.innerHTML = '<div class="err">※商品が読み込めませんでした。</div>'; return; }
         keys.forEach(function(n){
@@ -202,7 +230,36 @@
 
       function setMsg(t, err){ var m = document.getElementById("msg"); m.textContent = t || ""; m.className = "msg" + (err ? " error" : ""); }
 
+      function done(res){ // 送信のあと（注文フォーム・販売ページで同じ）
+        var btn = document.getElementById("submitBtn");
+        if (res && res.ok) {
+          document.getElementById("doneNo").textContent = res.receiptNo;
+          document.getElementById("lineTextBox").value = res.lineText;
+          var lb = document.getElementById("lineBtn");
+          if (res.lineUrl) { lb.href = res.lineUrl; lb.style.display = "block"; } else { lb.style.display = "none"; }
+          document.getElementById("formCard").style.display = "none";
+          document.getElementById("doneCard").style.display = "block";
+          window.scrollTo(0,0);
+        } else {
+          setMsg((res && res.message) || "送信に失敗しました。", true);
+          btn.disabled = false; btn.textContent = "送信する";
+        }
+      }
+      function failed(err){ setMsg("通信エラー: " + (err && err.message ? err.message : err), true); var btn = document.getElementById("submitBtn"); btn.disabled = false; btn.textContent = "送信する"; }
+
+      function onShopSubmit(){
+        var pick = document.querySelector(".shopChk:checked"), p = pick ? SHOP[Number(pick.value)] : null;
+        var requester = document.getElementById("requester").value;
+        if (!p) { setMsg("商品を1つ選んでください。", true); return; }
+        if (!requester.trim()) { setMsg("ご購入者（LINE表示名）を入力してください。", true); return; }
+        if (REQUIRE_PHOTO && !photoData) { setMsg("支払いの写真を添付してください。", true); return; }
+        var btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "送信中..."; setMsg("");
+        google.script.run.withSuccessHandler(done).withFailureHandler(failed)
+          .submitShopOrder({ game: p.game, name: p.name, requester: requester, note: document.getElementById("note").value, image: photoData });
+      }
+
       function onSubmit(){
+        if (SHOP) { onShopSubmit(); return; }
         var chks = document.querySelectorAll(".menuChk");
         var selected = [];
         for (var i = 0; i < chks.length; i++) { if (chks[i].checked) selected.push(chks[i].value); }
@@ -222,22 +279,7 @@
         if (REQUIRE_PHOTO && !photoData) { setMsg("支払いの写真を添付してください。", true); return; }
 
         var btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "送信中..."; setMsg("");
-        google.script.run
-          .withSuccessHandler(function(res){
-            if (res && res.ok) {
-              document.getElementById("doneNo").textContent = res.receiptNo;
-              document.getElementById("lineTextBox").value = res.lineText;
-              var lb = document.getElementById("lineBtn");
-              if (res.lineUrl) { lb.href = res.lineUrl; lb.style.display = "block"; } else { lb.style.display = "none"; }
-              document.getElementById("formCard").style.display = "none";
-              document.getElementById("doneCard").style.display = "block";
-              window.scrollTo(0,0);
-            } else {
-              setMsg((res && res.message) || "送信に失敗しました。", true);
-              btn.disabled = false; btn.textContent = "送信する";
-            }
-          })
-          .withFailureHandler(function(err){ setMsg("通信エラー: " + (err && err.message ? err.message : err), true); btn.disabled = false; btn.textContent = "送信する"; })
+        google.script.run.withSuccessHandler(done).withFailureHandler(failed)
           .submitOrder(input);
       }
 
@@ -251,7 +293,7 @@
       }
 
       function resetForm(){
-        var chks = document.querySelectorAll(".menuChk");
+        var chks = document.querySelectorAll(".menuChk, .shopChk");
         for (var i = 0; i < chks.length; i++) chks[i].checked = false;
         document.getElementById("requester").value = "";
         document.getElementById("amount").value = 0;

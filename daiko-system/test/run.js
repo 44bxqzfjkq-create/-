@@ -2048,6 +2048,78 @@ test("保留：代行者ページから消えて、お客さんには何も届�
   assert.strictEqual(env.run("adminSetStatus")("adminpw", o.receiptNo, "でたらめ").ok, false);
 });
 
+// ---------------- 5k6. アカウント販売（在庫 → 取り置き → 渡す → 受け取りページ） ----------------
+test("アカウント販売：注文で在庫を取り置き、渡すと受け取りページのリンクが届く。IDとパスワードは、LINEにもDiscordにも出さない", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const out = { setTitle() { return out; }, addMetaTag() { return out; }, setXFrameOptionsMode() { return out; } };
+  env.run("HtmlService").createHtmlOutput = (h) => { out.html = h; return out; };
+  env.run("HtmlService").XFrameOptionsMode = { ALLOWALL: "ALLOWALL" };
+  const page = (no, tk) => { env.run("itemPage")(no, tk); return out.html; };
+  const U = "U" + "1".repeat(32), st = env.sheets["在庫"], od = () => env.sheets["受付"];
+  assert.ok(st, "setup で「在庫」シートができていない");
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const last = () => msgText(lineCalls(env, "reply").pop().body.messages);
+  const stock = (id) => { const r = st.getRange(2, 1, st.getLastRow() - 1, 11).getValues().find(x => x[0] === id); return [String(r[7]), String(r[8])]; };
+  const status = (no) => String(od().getRange(env.run("findOrderRow")(od(), no), env.run("col")("ステータス")).getValue());
+  const token = (no) => String(od().getRange(env.run("findOrderRow")(od(), no), env.run("TOKEN_COL")).getValue());
+  const everything = () => JSON.stringify(discordCalls(env)) + JSON.stringify(env.fetchLog.filter(c => c.url.indexOf("api.line.me") >= 0)) + JSON.stringify(env.sheets["LINE記録"]) + JSON.stringify(env.cacheStore);
+  // あなたが入れるのは、ゲーム・商品名・価格・ID・パスワードだけ
+  st.appendRow(["", "プロスピ", "石3000個", 500, "pro1@x.com", "StockPass111", "", "", "", "", ""]);
+  st.appendRow(["", "プロスピ", "石3000個", 500, "pro2@x.com", "StockPass222", "", "", "", "", ""]);
+  st.appendRow(["", "ポケポケ", "初期アカウント", 300, "poke1", "StockPass333", "", "", "", "", ""]);
+  st.appendRow(["", "イーフット", "", "", "", "", "", "", "", "", ""]); // 入力のとちゅうの行は売らない
+  const list = env.run("shopList")();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(list)), [{ game: "プロスピ", name: "石3000個", price: 500, left: 2 }, { game: "ポケポケ", name: "初期アカウント", price: 300, left: 1 }]);
+  assert.deepStrictEqual(stock("A-0001"), ["在庫あり", ""], "在庫番号と状態が自動で入っていない");
+  // 注文：値段は在庫シートのもの。在庫を1つ取り置く
+  const o = env.run("submitShopOrder")({ game: "プロスピ", name: "石3000個", requester: "かいと", note: "", image: IMG });
+  assert.ok(o.ok, JSON.stringify(o));
+  const row = env.run("findOrderRow")(od(), o.receiptNo), cell = (n) => String(od().getRange(row, env.run("col")(n)).getValue());
+  assert.strictEqual(cell("希望メニュー"), "【アカウント】プロスピ｜石3000個"); assert.strictEqual(cell("金額"), "500"); assert.strictEqual(cell("連絡先"), "在庫 A-0001");
+  assert.deepStrictEqual(stock("A-0001"), ["取り置き", o.receiptNo]);
+  assert.strictEqual(env.run("shopList")()[0].left, 1, "取り置いたのに、残りが減っていない");
+  assert.ok(discordCalls(env).some(c => c.body && c.body.embeds), "依頼のチャンネルに届いていない");
+  // LINEと結びつける：代行の案内ではなく、販売の案内
+  handle(o.lineText);
+  assert.ok(last().indexOf("アカウントを") >= 0 && last().indexOf("代行を進めます") < 0, last());
+  handle("パスワードは Abc12345x です");
+  assert.ok(last().indexOf("page=fix") < 0, "販売の注文なのに、アカウントの入力し直しを案内した");
+  // 渡す前：受け取りページは「準備中」。代行者ページにも出ない。「代行中」にはできない
+  assert.ok(page(o.receiptNo, token(o.receiptNo)).indexOf("準備中") >= 0 && out.html.indexOf("StockPass111") < 0);
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中").ok, false);
+  assert.strictEqual(env.run("workerList")("workerpw").list.length, 0);
+  assert.ok(env.run("adminDetail")("adminpw", o.receiptNo).shop && env.run("adminDetail")("adminpw", o.receiptNo).stock.indexOf("A-0001") >= 0);
+  // 渡す（＝納品済）
+  const p0 = lineCalls(env, "push").length;
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o.receiptNo, "納品済").status, "納品済");
+  const push = lineCalls(env, "push").slice(p0).map(c => c.body.messages[0].text).join("\n");
+  assert.ok(push.indexOf("page=item&no=" + encodeURIComponent(o.receiptNo) + "&t=" + token(o.receiptNo)) >= 0, push);
+  assert.deepStrictEqual(stock("A-0001"), ["売れた", o.receiptNo]);
+  assert.ok(page(o.receiptNo, token(o.receiptNo)).indexOf("pro1@x.com") >= 0 && out.html.indexOf("StockPass111") >= 0, "受け取りページにIDとパスワードが出ない");
+  assert.ok(page(o.receiptNo, "wrong").indexOf("StockPass111") < 0 && page("T-00000000-000", token(o.receiptNo)).indexOf("StockPass111") < 0, "合言葉がちがうのに見せた");
+  ["StockPass111", "StockPass222", "pro1@x.com"].forEach(w => assert.ok(everything().indexOf(w) < 0, w + " が、LINEやDiscordや記録に出ている"));
+  handle("ありがとうございました！");
+  assert.strictEqual(status(o.receiptNo), "完了");
+  // 保留にすると在庫に戻る → あとで渡すと、もう一度在庫を取って渡す
+  const o2 = env.run("submitShopOrder")({ game: "プロスピ", name: "石3000個", requester: "りく", note: "", image: IMG });
+  assert.deepStrictEqual(stock("A-0002"), ["取り置き", o2.receiptNo]);
+  const o3 = env.run("submitShopOrder")({ game: "プロスピ", name: "石3000個", requester: "そら", note: "", image: IMG });
+  assert.ok(!o3.ok && o3.message.indexOf("売り切れ") >= 0, "在庫がないのに売った: " + JSON.stringify(o3));
+  env.run("adminSetStatus")("adminpw", o2.receiptNo, "保留");
+  assert.deepStrictEqual(stock("A-0002"), ["在庫あり", ""], "保留にしたのに、在庫に戻っていない");
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o2.receiptNo, "納品済").status, "納品済");
+  assert.deepStrictEqual(stock("A-0002"), ["売れた", o2.receiptNo]);
+  // 渡せる在庫がないときは、渡さずに「未対応」に戻して知らせる
+  const o4 = env.run("submitShopOrder")({ game: "ポケポケ", name: "初期アカウント", requester: "うみ", note: "", image: IMG });
+  env.run("adminSetStatus")("adminpw", o4.receiptNo, "保留");
+  st.getRange(4, 8).setValue("売らない");
+  assert.strictEqual(env.run("adminSetStatus")("adminpw", o4.receiptNo, "納品済").status, "未対応");
+  assert.ok(discordCalls(env).map(c => (c.body && c.body.content) || "").join("\n").indexOf("渡せる在庫がない") >= 0);
+  // ツムツムの注文は、今までどおり
+  const t = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "たろう", amount: 300, contact: "shopmix@x.com:pw1234", note: "", image: IMG });
+  assert.ok(t.ok && !env.run("adminDetail")("adminpw", t.receiptNo).shop);
+});
+
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();

@@ -714,7 +714,7 @@ function handleTextMessage(userId, replyToken, rawText) {
   if (looksLikeCredentials(text)) {
     // 注意の長い文は出さず、入力し直しのリンクをすぐ出す（送られた文字そのものは、どこにも記録しない）
     var open = orders.filter(function (o) { return o.status === "再入力待ち"; });
-    if (!open.length) open = orders.filter(function (o) { return o.status === "未対応" || o.status === "代行中"; });
+    if (!open.length) open = orders.filter(function (o) { return (o.status === "未対応" || o.status === "代行中") && !isShopMenu(o.menu); }); // アカウント販売の注文は、お客さんのIDを預からない
     var target = open[open.length - 1];
     if (target && target.status !== "再入力待ち") openFix(target.receiptNo); // 状態は変えずに、入力し直しのページだけ開ける
     lineReply(replyToken, target
@@ -864,6 +864,10 @@ function handleLink(userId, replyToken, name, link) {
   var menu = String(sheet.getRange(row, col("希望メニュー")).getValue());
   upsertLineRecord(userId, name, { receiptNo: link.receiptNo, summary: clip("注文：" + menu, 120), status: "ボット対応" });
   try { orderNotice(sheet, row, "🔗 お客さんのLINEとつながりました（" + noMention(name) + "）", false); } catch (e) {}
+  if (isShopMenu(menu)) { // アカウント販売の注文：代行はしないので、案内を変える
+    lineReply(replyToken, "✅ 受付を確認しました！\n📋 受付番号\n" + link.receiptNo + "\n\nご注文ありがとう\nございます🙏\n\n💴 お支払いを確認したら\nLINEでアカウントを\nお渡しします");
+    return;
+  }
   lineReply(replyToken, "✅ 受付を確認しました！\n📋 受付番号\n" + link.receiptNo + "\n\nご注文ありがとう\nございます🙏\n\n🎮 順番に代行を進めます\n📊 進み具合は「進捗」と\n送ると確認できます\n📦 納品したらLINEで\nお知らせします");
 }
 

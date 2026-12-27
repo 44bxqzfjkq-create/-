@@ -132,6 +132,7 @@ function doGet(e) {
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
   if (page === "claim") return claimPage(e.parameter.t); // Discordの「💬 今から対応する」
+  if (page === "item") return itemPage(e.parameter.no, e.parameter.t); // アカウント販売：受け取りページ
   if (page === "fix") { // お客さん：アカウントの入力し直し
     var f = HtmlService.createTemplateFromFile("fix");
     f.no = String(e.parameter.no || "");
@@ -143,7 +144,8 @@ function doGet(e) {
   }
   var t = HtmlService.createTemplateFromFile("form");
   t.menusJson = JSON.stringify(CONFIG.MENUS);
-  t.appTitle = CONFIG.APP_TITLE;
+  t.shopJson = page === "shop" ? JSON.stringify(shopList()) : "null"; // アカウント販売のページは、同じフォームを「販売の形」で出す
+  t.appTitle = page === "shop" ? "アカウント販売" : CONFIG.APP_TITLE;
   t.requirePhoto = CONFIG.REQUIRE_PHOTO ? "true" : "false";
   return t.evaluate()
     .setTitle(CONFIG.APP_TITLE)
@@ -295,6 +297,195 @@ function findResubmitRow(sheet, account, menu) {
   return 0;
 }
 
+// ===================================================================
+// 🎮 アカウント販売（ツムツム代行とは別のもの）
+// ===================================================================
+// 【在庫の置き場所】スプレッドシートの「在庫」シート。1行＝1つのアカウント。IDとパスワードは、ここにだけ入れる。
+//   あなたが入れるのは「ゲーム・商品名・価格・ID・パスワード・メモ」。在庫番号・状態・登録日は自動で入る。
+// 【流れ】
+//   1. お客さんが販売ページ（?page=shop）で商品を1つ選び、PayPayで払って送信
+//      →「受付」シートに注文が1行できる（受付番号・LINEとの結びつけ・Discordの通知・売上・管理ページは、ツムツムの注文と同じ）
+//      → その時点で、在庫を1つ「取り置き」にする（同じアカウントを2人に売らないため）
+//   2. あなたが管理ページで支払いを確かめて「アカウントを渡す」（＝納品済）
+//      → お客さんのLINEに、受け取りページ（?page=item）のリンクが届く。在庫は「売れた」になる
+//      → IDとパスワードは、LINEのトークやDiscordには書かない。受け取りページでだけ見せる
+//   3. お客さんの「OK」か24時間で、自動で完了
+// 【ツムツム代行とのちがい】代行者ページには出ない。「代行中」「再入力待ち」は使わない。お客さんのIDやパスワードは預からない。
+//   注文を「保留」にすると、取り置きを外して在庫に戻す（キャンセルのとき用）
+var SHOP = {
+  SHEET: "在庫",
+  HEADER: ["在庫番号", "ゲーム", "商品名", "価格", "ID", "パスワード", "メモ", "状態", "受付番号", "登録日", "売れた日"],
+  GAMES: ["プロスピ", "ドラゴンボールレジェンズ", "ポケポケ", "イーフット"],
+  STATES: ["在庫あり", "取り置き", "売れた", "売らない"],
+  MENU_PREFIX: "【アカウント】", SEP: "｜"
+};
+function isShopMenu(menu) { return String(menu || "").indexOf(SHOP.MENU_PREFIX) === 0; }
+function shopMenuName(game, name) { return SHOP.MENU_PREFIX + game + SHOP.SEP + name; }
+
+/** 「在庫」シート（なければ作る）*/
+function shopSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SHOP.SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(SHOP.SHEET);
+    sh.getRange(1, 1, 1, SHOP.HEADER.length).setValues([SHOP.HEADER]).setFontWeight("bold").setBackground("#f1f3f4");
+    sh.setFrozenRows(1);
+    var n = Math.max(sh.getMaxRows() - 1, 1);
+    sh.getRange(2, 2, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(SHOP.GAMES, true).build());
+    sh.getRange(2, 8, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(SHOP.STATES, true).build());
+  }
+  return sh;
+}
+
+/** 在庫を読む。入力されたばかりの行には、在庫番号・状態・登録日を自動で入れる */
+function shopRows() {
+  var sh = shopSheet(), last = sh.getLastRow(), out = [];
+  if (last < 2) return out;
+  var v = sh.getRange(2, 1, last - 1, SHOP.HEADER.length).getValues(), max = 0;
+  v.forEach(function (r) { var m = /^A-(\d+)$/.exec(String(r[0])); if (m) max = Math.max(max, Number(m[1])); });
+  for (var i = 0; i < v.length; i++) {
+    var r = v[i], game = String(r[1]).trim(), name = String(r[2]).trim(), price = Number(r[3]);
+    if (!game || !name || !(price > 0) || !String(r[4]).trim()) continue; // 入力のとちゅうの行は、まだ売らない
+    if (!String(r[0])) { r[0] = "A-" + ("000" + (++max)).slice(-4); sh.getRange(i + 2, 1).setValue(r[0]); }
+    if (!String(r[7])) { r[7] = "在庫あり"; sh.getRange(i + 2, 8).setValue(r[7]); }
+    if (!r[9]) sh.getRange(i + 2, 10).setValue(new Date());
+    out.push({ row: i + 2, id: String(r[0]), game: game, name: name, price: price, loginId: String(r[4]), pass: String(r[5]),
+      state: String(r[7]), receiptNo: String(r[8]) });
+  }
+  return out;
+}
+
+/** 販売ページに出す商品の一覧（ゲーム・商品名・価格ごとにまとめて、残りの数を付ける。IDやパスワードは渡さない）*/
+function shopList() {
+  var map = {}, out = [];
+  shopRows().forEach(function (s) {
+    if (s.state !== "在庫あり") return;
+    var k = s.game + SHOP.SEP + s.name + SHOP.SEP + s.price;
+    if (!map[k]) { map[k] = { game: s.game, name: s.name, price: s.price, left: 0 }; out.push(map[k]); }
+    map[k].left++;
+  });
+  var order = function (g) { var i = SHOP.GAMES.indexOf(g); return i < 0 ? 99 : i; };
+  return out.sort(function (a, b) { return order(a.game) - order(b.game) || a.price - b.price; });
+}
+
+/** 販売ページからの注文 */
+function submitShopOrder(input) {
+  var sheet = ordersSheet();
+  if (!sheet) return { ok: false, message: "受付シートがありません。setup を実行してください。" };
+  input = input || {};
+  var requester = String(input.requester || "").trim(), note = String(input.note || "").trim();
+  var game = String(input.game || "").trim(), name = String(input.name || "").trim();
+  if (!game || !name) return { ok: false, message: "商品を1つ選んでください。" };
+  if (!requester) return { ok: false, message: "ご購入者（LINEの表示名）を入力してください。" };
+  if (requester.length > CONFIG.LIMITS.REQUESTER) return { ok: false, message: "お名前が長すぎます。" };
+  if (note.length > CONFIG.LIMITS.NOTE) return { ok: false, message: "備考は" + CONFIG.LIMITS.NOTE + "文字以内でお願いします。" };
+  var hasImage = !!(input.image && input.image.dataUrl);
+  if (CONFIG.REQUIRE_PHOTO && !hasImage) return { ok: false, message: "支払いの写真を添付してください。" };
+  if (hasImage && String(input.image.dataUrl).length > CONFIG.LIMITS.PHOTO_CHARS) return { ok: false, message: "写真が大きすぎます。スクリーンショットを添付してください。" };
+  var cache = CacheService.getScriptCache(), burst = Number(cache.get("orders_10m") || 0);
+  if (burst >= CONFIG.LIMITS.ORDERS_PER_10MIN) return { ok: false, message: "ただいま注文が集中しています。少し時間をおいてお試しください。" };
+
+  var result;
+  try {
+    result = lockRun(function () {
+      var stock = shopRows().filter(function (s) { return s.state === "在庫あり" && s.game === game && s.name === name; })[0];
+      if (!stock) return null;
+      var now = new Date(), receiptNo = generateReceiptNo(sheet, now);
+      var record = {
+        "受付日時": Utilities.formatDate(now, CONFIG.TIMEZONE, "yyyy/MM/dd HH:mm:ss"),
+        "受付番号": receiptNo, "依頼者": requester, "希望メニュー": shopMenuName(game, name),
+        "数量": 1, "金額": stock.price, "連絡先": "在庫 " + stock.id, "備考": note,
+        "支払い写真": hasImage ? savePhotoToDrive(input.image, receiptNo) : "", "ステータス": CONFIG.DEFAULT_STATUS
+      };
+      sheet.appendRow(CONFIG.HEADER.map(function (c) { return record[c] !== undefined ? record[c] : ""; }));
+      var row = sheet.getLastRow(), token = makeToken();
+      sheet.getRange(row, TOKEN_COL).setValue(token);
+      shopSheet().getRange(stock.row, 8, 1, 2).setValues([["取り置き", receiptNo]]); // 同じアカウントを2人に売らない
+      return { row: row, record: record, token: token };
+    });
+  } catch (e) {
+    return { ok: false, message: "受付に失敗しました。もう一度お試しください。（" + (e && e.message ? e.message : e) + "）" };
+  }
+  if (!result) return { ok: false, message: "すみません、この商品はちょうど売り切れました。ほかの商品をお選びください。" };
+  cache.put("orders_10m", String(burst + 1), 600);
+  try { notifyDiscord(result.record, result.row); } catch (e) { Logger.log("Discord通知に失敗: " + e); }
+  var no = result.record["受付番号"], lineText = "受付番号 " + no + " コード " + result.token.substring(0, 6);
+  return { ok: true, receiptNo: no, lineText: lineText, lineUrl: buildLineUrl(prop("LINE_BASIC_ID"), lineText) };
+}
+
+/** この注文のために取り置いてある（または渡した）在庫 */
+function shopStockOf(receiptNo) {
+  return shopRows().filter(function (s) { return s.receiptNo === String(receiptNo) && s.state !== "在庫あり"; })[0] || null;
+}
+function itemUrl(sheet, row) {
+  return appUrl() + "?page=item&no=" + encodeURIComponent(String(sheet.getRange(row, col("受付番号")).getValue())) +
+    "&t=" + encodeURIComponent(String(sheet.getRange(row, TOKEN_COL).getValue()));
+}
+
+/** 「アカウントを渡す」（＝納品済）にしたとき：在庫を「売れた」にして、受け取りページのリンクをLINEで送る。渡せなければ false */
+function shopDeliver(sheet, row, receiptNo, userId) {
+  var stock = lockRun(function () {
+    var s = shopStockOf(receiptNo);
+    if (!s) { // 保留で在庫に戻したあとなど：同じ商品の在庫を、もう一度取る
+      var parts = String(sheet.getRange(row, col("希望メニュー")).getValue()).slice(SHOP.MENU_PREFIX.length).split(SHOP.SEP);
+      s = shopRows().filter(function (x) { return x.state === "在庫あり" && x.game === parts[0] && x.name === parts.slice(1).join(SHOP.SEP); })[0];
+      if (!s) return null;
+    }
+    shopSheet().getRange(s.row, 8, 1, 4).setValues([["売れた", receiptNo, shopSheet().getRange(s.row, 10).getValue(), new Date()]]);
+    sheet.getRange(row, col("連絡先")).setValue("在庫 " + s.id);
+    return s;
+  });
+  if (!stock) {
+    sheet.getRange(row, col("ステータス")).setValue("未対応");
+    orderNotice(sheet, row, "⚠️ " + receiptNo + " は、渡せる在庫がないので渡せませんでした（状態を「未対応」に戻しました）。「在庫」シートに在庫を足してから、もう一度お試しください。", true);
+    return false;
+  }
+  var url = itemUrl(sheet, row);
+  var msg = "🎁 お待たせしました！\nアカウントをお渡しします\n\n👇 こちらを開いて\nIDとパスワードを\nご確認ください\n" + url +
+    "\n\n✅ 受け取れたら\n「OK」と返信してください";
+  if (!(userId && linePush(userId, msg))) {
+    orderNotice(sheet, row, "⚠️ " + receiptNo + " のアカウント（在庫 " + stock.id + "）を渡す準備はできましたが、LINEでお知らせできませんでした（" + pushFailReason(userId) + "）。\n次のリンクを、お客さんに手動で送ってください。\n" + url, true);
+  } else {
+    orderNotice(sheet, row, "🎁 " + receiptNo + " のお客さんに、アカウント（在庫 " + stock.id + "）の受け取りページを送りました", false);
+  }
+  return true;
+}
+
+/** 注文を「保留」にしたとき：取り置きを外して、在庫に戻す（もう渡したものは戻さない）*/
+function shopRelease(receiptNo) {
+  lockRun(function () {
+    var s = shopStockOf(receiptNo);
+    if (s && s.state === "取り置き") shopSheet().getRange(s.row, 8, 1, 2).setValues([["在庫あり", ""]]);
+  });
+}
+
+/** お客さんの受け取りページ：リンクの合言葉が合っていて、もう渡した注文のときだけ、IDとパスワードを見せる */
+function itemPage(no, tk) {
+  var sheet = ordersSheet(), row = sheet ? findFixRow(sheet, no, tk) : 0, body;
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var st = row ? normStatus(sheet.getRange(row, col("ステータス")).getValue()) : "";
+  var stock = row && (st === "納品済" || st === "完了") ? shopStockOf(String(no)) : null;
+  if (!row) body = "<p>リンクが正しくありません。<br>LINEに届いたリンクを、もう一度開いてください。</p>";
+  else if (!stock || stock.state !== "売れた") body = "<p>まだお渡しの準備中です🙏<br>お支払いの確認が終わると、LINEでお知らせします。</p>";
+  else {
+    var line = function (l, v) { return '<div class="cp"><div><b>' + l + '</b><span class="v">' + esc(v) + '</span></div><button data-copy="' + esc(v) + '">コピー</button></div>'; };
+    body = "<p>🎁 ご購入ありがとうございます！</p><div class='card'><div class='g'>" + esc(stock.game) + "｜" + esc(stock.name) + "</div>" +
+      line("ID", stock.loginId) + line("パスワード", stock.pass) + "</div>" +
+      "<p class='hint'>⚠️ 受け取ったら、すぐにパスワードを変更してください。<br>このページは、人に見せないでください。</p>";
+  }
+  var html = '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:sans-serif;margin:0;padding:24px 16px;background:#f3f5f9;color:#0b2350;font-size:16px;line-height:1.6}' +
+    '.card{background:#fff;border:1px solid #e3e8f0;border-radius:12px;padding:14px;margin:12px 0}.g{font-weight:800;margin-bottom:8px}' +
+    '.cp{display:flex;align-items:center;gap:8px;margin:10px 0}.cp>div{flex:1;min-width:0;word-break:break-all}.cp b{display:block;font-size:12px;color:#66727f}' +
+    '.v{font-size:18px;user-select:all;-webkit-user-select:all}button{flex:none;font-size:15px;padding:10px 14px;border:0;border-radius:8px;background:#0b2350;color:#fff}.hint{font-size:13px;color:#66727f}</style></head><body>' +
+    "<h2 style='margin:0 0 8px'>アカウントの受け取り</h2>" + body +
+    '<script>document.addEventListener("click",function(e){var b=e.target,t=b&&b.getAttribute&&b.getAttribute("data-copy");if(t===null||t===undefined)return;' +
+    'function done(ok){b.textContent=ok?"✓ コピーした":"長押しでコピー";setTimeout(function(){b.textContent="コピー"},1500)}' +
+    'function fb(){var a=document.createElement("textarea");a.value=t;a.style.position="fixed";a.style.opacity="0";document.body.appendChild(a);a.focus();a.select();a.setSelectionRange(0,99999);var ok=false;try{ok=document.execCommand("copy")}catch(x){}document.body.removeChild(a);done(ok)}' +
+    'if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(function(){done(true)},fb);else fb()});</script></body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle("アカウントの受け取り").addMetaTag("viewport", "width=device-width, initial-scale=1")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
 // ===== Discord（「知らせる」専用）=====
 function discordUrl(isPriority) {
   return prop(isPriority ? "DISCORD_PRIORITY" : "DISCORD_NORMAL");
@@ -380,7 +571,11 @@ function applyStatusEffects(sheet, row, status, opts) {
   if (status === "未対応" || status === "再入力待ち") {
     sheet.getRange(row, STARTED_COL).clearContent(); // 次に始めるとき、もう一度お客さんに知らせる
   }
-  if (status === "納品済") {
+  var shop = isShopMenu(sheet.getRange(row, col("希望メニュー")).getValue()); // アカウント販売の注文
+  if (shop && status === "保留") shopRelease(receiptNo);
+  if (shop && status === "納品済") {
+    if (shopDeliver(sheet, row, receiptNo, userId)) sheet.getRange(row, DELIVERED_COL).setValue(new Date());
+  } else if (status === "納品済") {
     sheet.getRange(row, DELIVERED_COL).setValue(new Date());
     var msg = "🎉 代行が完了して\n商品を納品しました！\n\n✅ 内容をご確認ください\n\n👍 問題なければ\n「OK」「ありがとう」と\n返信してください\n\n💬 気になる点があれば\nそのままご連絡ください\n\n⏰ ご返信がなくても\n" + CONFIG.AUTO_COMPLETE_HOURS + "時間後に\n自動で完了になります";
     if (!(userId && linePush(userId, msg))) {
@@ -533,7 +728,9 @@ function adminDetail(key, receiptNo) {
   var rec = {};
   for (var j = 0; j < CONFIG.HEADER.length; j++) rec[CONFIG.HEADER[j]] = (j === 0) ? fmtCell(v[j]) : String(v[j]);
   rec["ステータス"] = normStatus(rec["ステータス"]);
+  var shop = isShopMenu(rec["希望メニュー"]), stock = shop ? shopStockOf(rec["受付番号"]) : null;
   return { ok: true, record: rec, line: !!String(v[LINE_COL - 1]),
+    shop: shop, stock: stock ? stock.id + "（" + stock.state + "）" : (shop ? "なし（在庫に戻してあります）" : ""),
     fixUrl: rec["ステータス"] === "再入力待ち" ? fixUrl(sheet, row) : "" };
 }
 
@@ -545,8 +742,9 @@ function adminSetStatus(key, receiptNo, status) {
   var row = findOrderRow(sheet, String(receiptNo || "").trim());
   if (!row) return { ok: false };
   if (normStatus(sheet.getRange(row, col("ステータス")).getValue()) === status) return { ok: true, status: status };
+  if (isShopMenu(sheet.getRange(row, col("希望メニュー")).getValue()) && (status === "代行中" || status === "再入力待ち")) return { ok: false }; // 販売の注文には使わない
   setOrderStatus(sheet, row, status, {});
-  return { ok: true, status: status };
+  return { ok: true, status: normStatus(sheet.getRange(row, col("ステータス")).getValue()) };
 }
 
 // ===== ボタン1つで、完了した注文の個人情報を消す =====
@@ -888,6 +1086,7 @@ function setup() {
   reviewSheet(); // 口コミのシートも作る
   scheduleSheet(); // ツムツムの予定のシートも作る
 
+  shopSheet(); // アカウント販売の「在庫」シートも作る
   var ls = lineSheet(); // LINE記録シートも作る
   ls.getRange(2, 4, Math.max(ls.getMaxRows() - 1, 1), 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(LINE_STATUSES, true).build());

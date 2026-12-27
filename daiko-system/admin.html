@@ -110,7 +110,7 @@
 </div>
 
 <script>
-  var KEY = "", CUR = "", LIST = [], FILTER = "要対応", JUMP = false;
+  var KEY = "", CUR = "", LIST = [], FILTER = "要対応", JUMP = false, CURSHOP = false; // CURSHOP：開いている依頼が、アカウント販売かどうか
   var STATUSES = ["未対応", "代行中", "再入力待ち", "納品済", "完了", "保留"];
   var TABS = ["要対応", "未対応", "代行中", "再入力待ち", "納品済", "完了", "保留", "すべて"];
   function todo(o){ return o.status !== "完了" && o.status !== "保留"; } // 「要対応」に出すもの（保留は「保留」のタブに移る）
@@ -206,14 +206,16 @@
       $("title").textContent = d["受付番号"] + "（" + d["ステータス"] + "）";
       var photo = d["支払い写真"] ? '<div><b>支払い写真</b>：<a href="' + esc(d["支払い写真"]) + '" target="_blank" rel="noopener">写真を開く</a></div>' : row("支払い写真", "なし");
       $("info").innerHTML = row("依頼者(LINE名)", d["依頼者"]) + row("受付日時", d["受付日時"]) + row("希望メニュー", d["希望メニュー"]) +
-        row("金額", yen(d["金額"])) + acct(d["連絡先"]) + row("備考", d["備考"] || "なし") + photo +
+        row("金額", yen(d["金額"])) + (r.shop ? row("渡す在庫", r.stock) : acct(d["連絡先"])) + row("備考", d["備考"] || "なし") + photo +
         row("LINE連携", r.line ? "済み" : "まだ（お客さんがLINEに受付番号を送るまで通知できません）") +
         (r.fixUrl ? '<div><b>入力し直し用リンク</b>（お客さんに送る用）：<br><input type="text" readonly value="' + esc(r.fixUrl) + '" style="width:100%;font-size:12px;padding:6px" onclick="this.select()"></div>' : '');
-      var cur = d["ステータス"], next = NEXT[cur];
-      function lbl(s){ return s + (s === "未対応" ? "に戻す" : "にする"); }
+      CURSHOP = !!r.shop;
+      // アカウント販売：支払いを確かめたら、すぐ渡す（代行中・再入力待ちは使わない）
+      var cur = d["ステータス"], next = CURSHOP && cur === "未対応" ? "納品済" : NEXT[cur];
+      function lbl(s){ return CURSHOP && s === "納品済" ? "支払いOK・アカウントを渡す" : s + (s === "未対応" ? "に戻す" : "にする"); }
       $("sbtns").innerHTML = next ? '<button class="main" data-s="' + next + '">▶ ' + lbl(next) + '</button>'
         : '<div class="hint">' + ({ "再入力待ち": "⏳ お客さんの入力し直しを待っています", "保留": "⏸ 保留中です。再開するときは、下から状態を選んでください" }[cur] || "✅ この依頼は完了しています") + '</div>';
-      $("obtns").innerHTML = STATUSES.filter(function(s){ return s !== cur && s !== next; }).map(function(s){
+      $("obtns").innerHTML = STATUSES.filter(function(s){ return s !== cur && s !== next && !(CURSHOP && (s === "代行中" || s === "再入力待ち")); }).map(function(s){
         return '<button data-s="' + s + '">' + lbl(s) + '</button>';
       }).join("");
       Array.prototype.forEach.call($("panel").querySelectorAll("button[data-s]"), function(b){
@@ -258,10 +260,11 @@
   function setStatus(s){
     if (!CUR) return;
     if (s === "完了" && !confirm("「完了」にします。お客さんのLINEに完了のお知らせが届き、Discordの通知は消えます。よろしいですか？")) return;
-    if (s === "納品済" && !confirm("「納品済」にします。お客さんのLINEに納品のお知らせが届きます。よろしいですか？")) return;
+    if (s === "納品済" && !confirm(CURSHOP ? "支払いを確かめましたか？\nお客さんのLINEに、アカウントの受け取りページのリンクが届きます。よろしいですか？"
+      : "「納品済」にします。お客さんのLINEに納品のお知らせが届きます。よろしいですか？")) return;
     if (s === "再入力待ち" && !confirm("「再入力待ち」にします。お客さんのLINEに、メールアドレスとパスワードの入力し直しのお願いが届きます。よろしいですか？")) return;
     google.script.run.withSuccessHandler(function(r){
-      if (r && r.ok) { refresh(); } else { alert("変更できませんでした"); }
+      if (r && r.ok) { if (r.status !== s) alert("渡せる在庫がないので、渡せませんでした。「在庫」シートに在庫を足してください。"); refresh(); } else { alert("変更できませんでした"); }
     }).withFailureHandler(function(e){ alert("エラー: " + (e && e.message ? e.message : e)); }).adminSetStatus(KEY, CUR, s);
   }
 
