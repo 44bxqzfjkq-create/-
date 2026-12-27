@@ -20,13 +20,30 @@
       .hint{font-size:12px;color:var(--sub);margin-top:6px;}
       .notice{background:#fff8e6;border:1px solid #f0c36d;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
       .notice ul{margin:4px 0 10px;padding-left:18px;} .notice ul:last-child{margin-bottom:0;} .notice li{margin:3px 0;}
-      .games{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
-      .gtab{background:#fff;color:var(--text);border:2px solid var(--line);border-radius:10px;padding:10px 8px;font-size:15px;font-weight:800;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;}
-      .gtab .gc{font-size:12px;font-weight:600;color:var(--sub);} .gtab.on{border-color:var(--accent);background:#eef6ee;} .gtab.none{opacity:.55;}
-      .item{gap:8px;} .item.picked{border-color:var(--accent);background:#eef6ee;}
-      .item .inm{flex:1;min-width:0;font-weight:700;} .item .ipr{font-weight:800;font-size:17px;white-space:nowrap;}
-      .item .ilf{font-size:12px;color:var(--sub);white-space:nowrap;} .item .ilf.few{color:var(--danger);font-weight:700;}
-      .soldout{padding:14px;text-align:center;color:var(--sub);border:1px dashed var(--line);border-radius:8px;}
+      /* ===== アカウント販売のページ（body.shop のときだけ）===== */
+      #shopHero{background:linear-gradient(135deg,#0b2350,#27408b);color:#fff;border-radius:16px;padding:18px 16px;margin-bottom:12px;}
+      #shopHero .ht{font-size:22px;font-weight:800;} #shopHero .hs{font-size:13px;opacity:.9;margin-top:2px;}
+      #shopHero .steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px;font-size:12px;font-weight:700;}
+      #shopHero .steps span{background:rgba(255,255,255,.16);border-radius:999px;padding:5px 10px;} #shopHero .steps i{font-style:normal;color:#f3d27a;}
+      body.shop label{font-size:15px;font-weight:800;}
+      .games{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px;}
+      .gtab{background:#fff;color:var(--g);border:2px solid var(--g);border-radius:12px;padding:10px 6px;cursor:pointer;display:flex;flex-direction:column;gap:1px;align-items:center;width:auto;}
+      .gtab .ge{font-size:26px;line-height:1.2;} .gtab .gn{font-size:14px;font-weight:800;line-height:1.25;text-align:center;}
+      .gtab .gc{font-size:11px;font-weight:700;margin-top:3px;padding:1px 8px;border-radius:999px;background:var(--g);color:#fff;}
+      .gtab.on{background:var(--g);color:#fff;box-shadow:0 3px 10px rgba(0,0,0,.18);} .gtab.on .gc{background:#fff;color:var(--g);}
+      .gtab.none{border-color:#c9ced6;color:#8a94a0;background:#f3f4f6;} .gtab.none .gc{background:#8a94a0;} .gtab.none.on{background:#8a94a0;color:#fff;} .gtab.none.on .gc{background:#fff;color:#8a94a0;}
+      .ghead{font-weight:800;font-size:15px;color:var(--g);border-left:5px solid var(--g);padding:2px 0 2px 8px;margin:4px 0 8px;}
+      .item{display:flex;align-items:center;gap:10px;padding:12px;border:2px solid var(--line);border-radius:12px;margin-bottom:8px;cursor:pointer;background:#fff;}
+      .item input{position:absolute;opacity:0;width:0;height:0;}
+      .item .ick{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid #c9ced6;color:transparent;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;}
+      .item.picked{border-color:var(--g);background:#fafcff;box-shadow:0 2px 8px rgba(0,0,0,.08);} .item.picked .ick{background:var(--g);border-color:var(--g);color:#fff;}
+      .item .imid{flex:1;min-width:0;display:flex;flex-direction:column;} .item .inm{font-weight:800;font-size:15px;}
+      .item .ilf{font-size:12px;color:#2e7d32;font-weight:700;} .item .ilf.few{color:var(--danger);}
+      .item .ipr{font-weight:800;font-size:20px;white-space:nowrap;color:var(--g);}
+      .soldout{padding:16px;text-align:center;color:var(--sub);border:2px dashed #c9ced6;border-radius:12px;background:#fafafa;}
+      #shopTotal{background:#fff8e6;border:2px solid #f0c36d;border-radius:12px;padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;}
+      #shopTotal .tl{font-size:13px;font-weight:700;color:#8a6d1a;} #shopTotal .tp{font-size:26px;font-weight:800;color:#c0392b;} #shopTotal .tn{font-size:12px;color:var(--sub);width:100%;}
+      body.shop #submitBtn{background:linear-gradient(135deg,#0b2350,#27408b);font-size:17px;padding:16px;}
       .menu-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;font-size:15px;cursor:pointer;}
       .menu-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;}
       .receipt-note{background:#eef6ee;border:1px dashed #b7d7b8;color:var(--accent-d);border-radius:8px;padding:10px 12px;font-size:13px;}
@@ -48,33 +65,40 @@
   </head>
   <body>
     <div class="wrap">
-      <h1><?= appTitle ?></h1>
+      <div id="shopHero" style="display:none"><!-- アカウント販売のページの、いちばん上の案内 -->
+        <div class="ht">🎮 アカウント販売</div>
+        <div class="hs">ほしいゲームのアカウントを、かんたん3ステップで</div>
+        <div class="steps"><span>① えらぶ</span><i>›</i><span>② PayPayで支払う</span><i>›</i><span>③ LINEで受け取る</span></div>
+      </div>
+      <h1 id="pageTitle"><?= appTitle ?></h1>
       <p class="lead" id="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
 
       <div class="card" id="formCard">
-        <div class="field">
+        <div class="field" id="fReceipt">
           <label>受付番号</label>
           <div class="receipt-note">送信後に自動で発行されます（例: T-YYYYMMDD-001）。</div>
         </div>
 
-        <div class="field">
+        <div class="field" id="fRequester">
           <label for="requester"><span id="reqLabel">ご依頼者</span>（LINEの表示名）<span class="req">必須</span></label>
           <input id="requester" type="text" placeholder="LINEの表示名を入力してください" />
         </div>
 
-        <div class="field">
-          <label>ご希望の商品<span class="req">必須</span></label>
+        <div class="field" id="fMenu">
+          <label><span id="menuLabel">ご希望の商品</span><span class="req">必須</span></label>
           <div id="menuList"></div>
           <div class="hint" id="menuHint">ほしい商品にチェックを入れてください（複数OK）。</div>
         </div>
 
-        <div class="field">
+        <div class="field" id="fAmount">
           <label for="amount">合計金額<span class="req">必須</span></label>
           <input id="amount" type="number" inputmode="numeric" min="0" step="1" value="0" />
           <div class="hint" id="amountHint">選んだ商品の合計が自動計算されます（手入力で変更可）。</div>
         </div>
 
-        <div class="field">
+        <div class="field" id="fPay">
+          <label id="payLabel" style="display:none">② PayPayでお支払い</label>
+          <div id="shopTotal" style="display:none"></div>
           <p class="hint" style="font-size:14px; color:#1f2933; margin-bottom:8px;">
             PayPayを開く → アプリ内で「送る」→ ID katou331 を検索 送金
           </p>
@@ -110,13 +134,13 @@
 
         </div><!-- /tsumOnly -->
 
-        <div class="field">
+        <div class="field" id="fNote">
           <label for="note">備考<span class="opt">任意</span></label>
           <textarea id="note" placeholder="ご要望・ご質問など"></textarea>
         </div>
 
-        <div class="field">
-          <label for="photo">支払いの写真<span class="opt" id="photoOpt">任意</span></label>
+        <div class="field" id="fPhoto">
+          <label for="photo"><span id="photoLabel">支払いの写真</span><span class="opt" id="photoOpt">任意</span></label>
           <input id="photo" type="file" accept="image/*" />
           <div class="hint">送金のスクショなど。送信前に自動で縮小されます。</div>
           <img id="preview" alt="プレビュー" style="display:none" />
@@ -165,45 +189,69 @@
       var SHOP = null;
       try { SHOP = JSON.parse(document.getElementById("shopData").textContent || "null"); } catch (e) {}
 
+      // ゲームごとの色としるし（一覧にないゲームは、下の色を順番に使う）
+      var GAME_STYLE = { "プロスピ": ["⚾", "#1565c0"], "ドラゴンボールレジェンズ": ["🐉", "#ef6c00"], "ポケポケ": ["🃏", "#d32f2f"], "イーフット": ["⚽", "#00897b"] };
+      var GAME_COLORS = ["#6a1b9a", "#455a64", "#ad1457", "#5d4037"];
+      function yen(n){ return "¥" + Number(n).toLocaleString("ja-JP"); }
+
       function buildShop(list){
-        document.getElementById("lead").innerHTML = "買いたいアカウントを<b>1つ</b>選んで、お支払いのあとに送信してください。";
-        document.getElementById("reqLabel").textContent = "ご購入者";
-        document.getElementById("menuHint").textContent = "ゲームを選んで、買いたいアカウントを1つ選んでください。お支払いを確認したあと、LINEでお渡しします。";
-        document.getElementById("tsumOnly").style.display = "none";
-        document.getElementById("amount").readOnly = true;
-        document.getElementById("amountHint").textContent = "選んだ商品の金額が、自動で入ります。";
-        // ゲームごとに見やすく：上にゲームのボタンを並べて、選んだゲームの商品だけを下に出す
+        var $ = function(id){ return document.getElementById(id); };
+        // 見た目を「お店」の形にする：いちばん上に案内、①えらぶ → ②支払う → ③名前とスクショ の順に並べる
+        document.body.className = "shop";
+        $("shopHero").style.display = "block"; $("pageTitle").style.display = "none"; $("lead").style.display = "none";
+        $("tsumOnly").style.display = "none"; $("fReceipt").style.display = "none"; $("fAmount").style.display = "none";
+        var card = $("formCard"), btn = $("submitBtn");
+        [$("fMenu"), $("fPay"), $("fRequester"), $("fPhoto"), $("fNote")].forEach(function(f){ card.insertBefore(f, btn); });
+        $("menuLabel").textContent = "① ゲームとアカウントをえらぶ";
+        $("menuHint").style.display = "none";
+        $("payLabel").style.display = "block"; $("shopTotal").style.display = "flex";
+        $("reqLabel").textContent = "③ あなたの名前";
+        $("photoLabel").textContent = "④ お支払いのスクショ";
+        btn.textContent = "この内容で申し込む";
+        function total(p){
+          $("amount").value = p ? p.price : 0;
+          $("shopTotal").innerHTML = p ? '<span class="tl">お支払い金額</span><span class="tp"></span><span class="tn"></span>' : '<span class="tl">上でアカウントをえらぶと、金額が出ます</span>';
+          if (p) { $("shopTotal").querySelector(".tp").textContent = yen(p.price); $("shopTotal").querySelector(".tn").textContent = p.game + "｜" + p.name; }
+        }
+        total(null);
+
         var items = SHOP.items || [], games = (SHOP.games || []).slice();
         items.forEach(function(p){ if (games.indexOf(p.game) < 0) games.push(p.game); }); // 一覧にないゲームも出す
         var left = function(g){ return items.filter(function(p){ return p.game === g; }).reduce(function(t, p){ return t + p.left; }, 0); };
-        if (!items.length) { list.innerHTML = '<div class="err">ただいま在庫がありません🙏 入荷までお待ちください。</div>'; document.getElementById("submitBtn").disabled = true; return; }
+        var style = function(g){ return GAME_STYLE[g] || ["🎮", GAME_COLORS[Math.max(0, games.indexOf(g)) % GAME_COLORS.length]]; };
+        if (!items.length) { list.innerHTML = '<div class="soldout">ただいま在庫がありません🙏<br>入荷までお待ちください。</div>'; btn.disabled = true; return; }
         var tabs = document.createElement("div"); tabs.className = "games";
+        var head = document.createElement("div"); head.className = "ghead";
         var box = document.createElement("div");
-        list.appendChild(tabs); list.appendChild(box);
+        list.appendChild(tabs); list.appendChild(head); list.appendChild(box);
         function show(g){
           Array.prototype.forEach.call(tabs.children, function(t){ t.className = "gtab" + (t.getAttribute("data-g") === g ? " on" : "") + (left(t.getAttribute("data-g")) ? "" : " none"); });
-          document.getElementById("amount").value = 0;
+          total(null);
+          head.style.setProperty("--g", style(g)[1]); head.textContent = style(g)[0] + " " + g + " のアカウント";
           box.innerHTML = "";
           var mine = items.filter(function(p){ return p.game === g; });
-          if (!mine.length) { box.innerHTML = '<div class="soldout">「' + g.replace(/[&<>]/g, "") + '」は、ただいま在庫がありません🙏</div>'; return; }
+          if (!mine.length) { box.innerHTML = '<div class="soldout">ただいま売り切れです🙏<br>入荷までお待ちください。</div>'; return; }
           mine.forEach(function(p){
-            var row = document.createElement("label"); row.className = "menu-row item";
+            var row = document.createElement("label"); row.className = "item"; row.style.setProperty("--g", style(g)[1]);
             var rb = document.createElement("input"); rb.type = "radio"; rb.name = "shopItem"; rb.value = items.indexOf(p); rb.className = "shopChk";
             rb.addEventListener("change", function(){
-              document.getElementById("amount").value = p.price;
-              Array.prototype.forEach.call(box.children, function(r){ r.className = "menu-row item" + (r === row ? " picked" : ""); });
+              total(p);
+              Array.prototype.forEach.call(box.children, function(r){ r.className = "item" + (r === row ? " picked" : ""); });
             });
+            var mid = document.createElement("span"); mid.className = "imid";
             var nm = document.createElement("span"); nm.className = "inm"; nm.textContent = p.name;
-            var pr = document.createElement("span"); pr.className = "ipr"; pr.textContent = "¥" + Number(p.price).toLocaleString("ja-JP");
-            var lf = document.createElement("span"); lf.className = "ilf" + (p.left <= 2 ? " few" : ""); lf.textContent = "残り" + p.left;
-            row.appendChild(rb); row.appendChild(nm); row.appendChild(lf); row.appendChild(pr); box.appendChild(row);
+            var lf = document.createElement("span"); lf.className = "ilf" + (p.left <= 2 ? " few" : ""); lf.textContent = p.left <= 2 ? "残りわずか！あと" + p.left + "個" : "在庫あり（" + p.left + "個）";
+            mid.appendChild(nm); mid.appendChild(lf);
+            var pr = document.createElement("span"); pr.className = "ipr"; pr.textContent = yen(p.price);
+            var ck = document.createElement("span"); ck.className = "ick"; ck.textContent = "✓";
+            row.appendChild(rb); row.appendChild(ck); row.appendChild(mid); row.appendChild(pr); box.appendChild(row);
           });
         }
         games.forEach(function(g){
-          var t = document.createElement("button"); t.type = "button"; t.setAttribute("data-g", g);
+          var t = document.createElement("button"); t.type = "button"; t.setAttribute("data-g", g); t.style.setProperty("--g", style(g)[1]);
           var n = left(g);
-          t.innerHTML = '<span class="gn"></span><span class="gc">' + (n ? "在庫 " + n : "売り切れ") + '</span>';
-          t.firstChild.textContent = g;
+          t.innerHTML = '<span class="ge"></span><span class="gn"></span><span class="gc">' + (n ? "在庫あり" : "売り切れ") + '</span>';
+          t.children[0].textContent = style(g)[0]; t.children[1].textContent = g;
           t.addEventListener("click", function(){ show(g); });
           tabs.appendChild(t);
         });
