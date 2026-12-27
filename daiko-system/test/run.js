@@ -576,6 +576,13 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     e3.run("setup")();
     const r3 = e3.run("matchFixedReply")("実績");
     assert.ok(r3.indexOf("javascript") < 0 && r3.indexOf("NaN") < 0, r3);
+    // 何も設定しなくても、以前の実績1,200件＋このシステムの完了の件数と、インスタのハイライトのリンクが出る
+    const e4 = makeEnv(BASE_PROPS); e4.run("setup")();
+    const r4 = e4.run("matchFixedReply")("実績");
+    assert.ok(r4.indexOf("1,200件") >= 0 && r4.indexOf("https://www.instagram.com/stories/highlights/18345460123203381/") >= 0, r4);
+    const o4 = e4.run("submitOrder")({ selected: ["BAN保証"], requester: "花子", amount: 300, contact: "cnt@x.com:pw1234", note: "", image: IMG });
+    e4.run("adminSetStatus")("adminpw", o4.receiptNo, "完了");
+    assert.ok(e4.run("matchFixedReply")("実績").indexOf("1,201件") >= 0, "完了した分が足されていない");
   });
   test("URLや連絡先が入った口コミは、自動で「NG」（宣伝・いたずら対策）", () => {
     finish("R4", "r4@x.com:pw");
@@ -592,6 +599,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
   });
   test("「実績」ボタン：OKにした口コミだけを新しい順に出す／件数は決めた数以上から", () => {
     const fixed = (t) => env.run("matchFixedReply")(t);
+    env.run("REVIEW").PAST_DONE = 0; env.run("REVIEW").GALLERY = ""; // 以前の実績もリンクもない、まっさらなお店として確かめる
     assert.ok(fixed("実績").indexOf("集めています") >= 0, "OKがまだないのに口コミを出した");
     env.sheets["口コミ"].getRange(2, 4).setValue("OK");
     let r = fixed("実績");

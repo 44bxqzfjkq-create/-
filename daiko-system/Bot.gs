@@ -134,7 +134,12 @@ var REVIEW = {
   SHEET: "口コミ",
   WAIT_DAYS: 3,            // 完了してから何日間、感想を受け付けるか
   SHOW: 3,                 // 「実績・口コミ」ボタンに出す口コミの数（新しい順）
-  MIN_COUNT_TO_SHOW: 10    // 完了件数が、この数以上になったら件数を表示する
+  MIN_COUNT_TO_SHOW: 10,   // 完了件数が、この数以上になったら件数を表示する
+  // このシステムを使う前の実績の件数（本当の件数を入れる）。ここに、このシステムで「完了」になった件数が自動で足される。
+  // 変えるときは、この数字を書き換えるか、スクリプト プロパティ PAST_DONE_COUNT に入れる（プロパティが優先）
+  PAST_DONE: 1200,
+  // 実績の画像を見せる場所（スクリプト プロパティ GALLERY_URL があれば、そちらが優先）
+  GALLERY: "https://www.instagram.com/stories/highlights/18345460123203381/"
 };
 
 function reviewSheet() {
@@ -178,10 +183,11 @@ function buildAchievements() {
     sheet.getRange(2, col("ステータス"), last - 1, 1).getValues().forEach(function (r) { if (normStatus(r[0]) === "完了") done++; });
   }
   // このシステムより前の実績（Instagram時代など）は、スクリプト プロパティ PAST_DONE_COUNT に本当の件数を入れる
-  var past = Math.max(0, Math.floor(Number(prop("PAST_DONE_COUNT")) || 0));
+  var pastProp = Math.floor(Number(prop("PAST_DONE_COUNT")));
+  var past = prop("PAST_DONE_COUNT") && pastProp >= 0 ? pastProp : REVIEW.PAST_DONE; // プロパティがない・数字でないときは、上の REVIEW.PAST_DONE
   if (done + past >= REVIEW.MIN_COUNT_TO_SHOW) out.push("✅ これまでの代行実績\n　" + (done + past).toLocaleString("ja-JP") + "件");
   // 実績の画像をまとめた場所（GoogleドライブやGoogleフォトの共有リンク）は GALLERY_URL に入れる
-  var gallery = prop("GALLERY_URL");
+  var gallery = /^https:\/\//.test(prop("GALLERY_URL")) ? prop("GALLERY_URL") : REVIEW.GALLERY;
   if (/^https:\/\//.test(gallery)) out.push("📸 実績の画像はこちら\n" + gallery);
   var sh = reviewSheet(), rl = sh.getLastRow(), shown = [];
   if (rl >= 2) {
