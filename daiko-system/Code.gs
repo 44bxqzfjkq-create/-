@@ -603,7 +603,10 @@ function applyStatusEffects(sheet, row, status, opts) {
   if (status === "未対応" || status === "再入力待ち") {
     sheet.getRange(row, STARTED_COL).clearContent(); // 次に始めるとき、もう一度お客さんに知らせる
   }
-  if (status === "納品済" || status === "完了") setCallState(receiptNo, null); // 呼び出しの印を片付ける
+  if (status === "納品済" || status === "完了") {
+    setCallState(receiptNo, null); // 呼び出しの印を片付ける
+    settleStaffWait(userId);       // 納品・完了した＝お客さんの用はすんだ。まだ送っていない「担当者から連絡します」は止める
+  }
   var shop = isShopMenu(sheet.getRange(row, col("希望メニュー")).getValue()); // アカウント販売の注文
   if (shop && status === "保留") shopRelease(receiptNo);
   if (shop && status === "納品済") {

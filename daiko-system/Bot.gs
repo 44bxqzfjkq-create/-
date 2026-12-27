@@ -541,6 +541,15 @@ function upsertLineRecord(userId, name, patch) {
   });
 }
 /** 注文が完了したとき、LINE記録も「完了」にする（担当者待ちのものは残す）*/
+/**
+ * 担当者待ちを終わらせる：お客さんの用件がすんだとき（納品した・完了した・感想をくれた）に呼ぶ。
+ * まだ送っていない自動の「担当者から連絡します」を止めて、ボット対応に戻す（用がすんだあとに「お待たせしています」が届かないように）
+ */
+function settleStaffWait(userId) {
+  if (!userId) return;
+  cancelStaffNotice(userId);
+  if (getLineRecord(userId).status === "担当者待ち") upsertLineRecord(userId, "", { status: "担当者対応済" });
+}
 function markLineRecordDone(userId) {
   var rec = getLineRecord(userId);
   if (rec.row && rec.status === "ボット対応") upsertLineRecord(userId, "", { status: "完了" });
@@ -787,6 +796,7 @@ function handleTextMessage(userId, replyToken, rawText) {
   // 4b. 完了のあとに送ってくれた感想 → 口コミシートへ
   if (isWaitingReview(userId) && normalizeText(text).length >= 6 && !looksLikeProblemOrQuestion(text)) {
     saveReview(userId, name, rawText);
+    settleStaffWait(userId); // 感想をくれた＝用はすんでいる。このあと「担当者から連絡します」を送らない
     lineReply(replyToken, BOT.REVIEW_THANKS);
     addHistory(userId, text, BOT.REVIEW_THANKS);
     upsertLineRecord(userId, name, {});

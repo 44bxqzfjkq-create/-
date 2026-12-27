@@ -2274,6 +2274,46 @@ test("AIが止まっているとき：鍵の期限切れ・クレジット切れ
   call({ error: 400, errorBody: '{"error":{"message":"Your credit balance is too low"}}' });
   assert.ok(info().indexOf("クレジットの残りがありません") >= 0, info());
 });
+test("用がすんだあとに「お待たせしています 担当者から連絡します」を送らない（納品・完了・感想のあと）", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff" })); env.run("setup")();
+  const handle = (u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  const st = (u) => { const sh = env.sheets["LINE記録"]; return String(sh.getRange(env.run("findLineRow")(sh, u), 4).getValue()); };
+  const late = (u) => lineCalls(env, "push").filter(c => c.body.to === u && c.body.messages[0].text.indexOf("担当者から連絡します") >= 0).length;
+  const due = () => { Object.keys(env.docStore).forEach(k => { if (k.indexOf("staffdue_") === 0) { const p = JSON.parse(env.docStore[k]); p.due = Date.now() - 1000; env.docStore[k] = JSON.stringify(p); } }); env.run("sendDueStaffNotices")(); };
+  let seq = 0;
+  const start = (u) => { // 注文 → LINEとつなぐ → わからない質問で担当者行き（15分後の自動連絡が予約される）
+    const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "はやと", amount: 300, contact: "late" + (++seq) + "@x.com:pw1234", note: "", image: IMG });
+    handle(u, o.lineText);
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+    env.aiQueue.push({ text: JSON.stringify({ reply: "x", need_staff: true, summary: "質問" }) });
+    handle(u, "あとどのくらいかかりそうですか？");
+    assert.ok(env.docStore["staffdue_" + u], "自動の連絡が予約されていない");
+    return o;
+  };
+  // スクショの流れ：担当者行き → 納品 →「OK」で完了 → 感想 → 15分たつ
+  const A = "U" + "b1".repeat(16), a = start(A);
+  env.run("workerDeliver")("workerpw", a.receiptNo);
+  assert.ok(!env.docStore["staffdue_" + A], "納品したのに、自動の連絡が残っている");
+  assert.strictEqual(st(A), "担当者対応済");
+  handle(A, "OKです");
+  handle(A, "作業が始まったらすぐでとてもスムーズでした ありがとうございました！");
+  assert.strictEqual(env.sheets["口コミ"].getLastRow() - 1, 1, "感想が口コミに入っていない");
+  due();
+  assert.strictEqual(late(A), 0, "用がすんだあとに「担当者から連絡します」を送った");
+  // 完了のあとに質問して担当者行き → 感想をくれた → 送らない
+  const B = "U" + "b2".repeat(16), b = start(B);
+  env.run("workerDeliver")("workerpw", b.receiptNo); handle(B, "ありがとうございます");
+  env.aiQueue.push({ text: JSON.stringify({ reply: "x", need_staff: true, summary: "質問" }) });
+  handle(B, "次のイベントはいつから頼めますか？");
+  assert.ok(env.docStore["staffdue_" + B]);
+  handle(B, "今回もとても早くて助かりました、また頼みます");
+  due();
+  assert.strictEqual(late(B), 0, "感想をくれたあとに「担当者から連絡します」を送った");
+  // 用がすんでいない人には、今までどおり送る
+  const C = "U" + "b3".repeat(16); start(C);
+  due();
+  assert.strictEqual(late(C), 1, "まだ返事をもらえていない人に、送らなくなった");
+});
 test("送り直し：保留の依頼にはまとめない（見えない場所に入って見落とすため、新しい依頼にする）", () => {
   const env = makeEnv(BASE_PROPS); env.run("setup")();
   const sub = (c) => env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "ほりゅう", amount: 300, contact: c, note: "", image: IMG });
