@@ -177,6 +177,7 @@ function makeEnv(props, opts) {
         if (/\/message\/push$/.test(url) && lineQuota.pushFail) return res(lineQuota.pushFail, '{"message":"You have reached your monthly limit."}');
         if (/\/message\/push$/.test(url) && lineQuota.pushRejectToken && (opts.headers || {}).Authorization === "Bearer " + lineQuota.pushRejectToken) return res(400, '{"message":"Failed to send messages"}');
         if (/\/message\/(multicast|broadcast)$/.test(url) && lineQuota.fail) return res(lineQuota.fail, '{"message":"limit"}');
+        if (url.indexOf("discord.test/normal") >= 0 && discord.normalFail) return res(discord.normalFail, '{"message":"Unknown Webhook","code":10015}'); // 通常依頼のウェブフックがこわれているとき
         if (url.indexOf("discord.test") >= 0 && url.indexOf("wait=true") >= 0) return res(200, JSON.stringify({ id: "MSG" + fetchLog.length }));
         return res(200, "{}");
       }
@@ -2196,6 +2197,17 @@ test("アカウント販売：注文で在庫を取り置き、渡すと受け�
   // ツムツムの注文は、今までどおり
   const t = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "たろう", amount: 300, contact: "shopmix@x.com:pw1234", note: "", image: IMG });
   assert.ok(t.ok && !env.run("adminDetail")("adminpw", t.receiptNo).shop);
+});
+
+// ---------------- 5k9. 依頼のチャンネルに送れなかったとき ----------------
+test("注文の通知：依頼のチャンネルに送れなかったら、だまって終わらず「お知らせ」に知らせる（注文そのものは受け付ける）", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
+  env.discord.normalFail = 404;
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "つばさ", amount: 300, contact: "nf@x.com:pw1234", note: "", image: IMG });
+  assert.ok(o.ok, "通知に失敗しただけで、注文まで失敗にした");
+  const info = discordCalls(env).filter(c => c.url === "https://discord.test/info").map(c => c.body.content).join("\n");
+  assert.ok(info.indexOf("送れませんでした") >= 0 && info.indexOf(o.receiptNo) >= 0 && info.indexOf("404") >= 0 && info.indexOf("testDiscord") >= 0, info);
+  assert.ok(info.indexOf("pw1234") < 0 && info.indexOf("nf@x.com") < 0, "お知らせに、お客さんのアカウントを出した");
 });
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------

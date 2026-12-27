@@ -518,11 +518,22 @@ function staffHeader(name, receiptNo) { return "━━━━━━━━━━�
 function notifyDiscord(record, row) {
   if (ticketEnabled() && openTicket(record, row)) return; // 注文チケットが使えるときは、チケットを開く
   var priority = isPriorityMenu(record["希望メニュー"]);
-  var url = discordUrl(priority);
-  if (!url) return;
-  var res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
-    payload: JSON.stringify({ embeds: [orderEmbed(record, priority)] }), muteHttpExceptions: true });
-  if (res.getResponseCode() < 200 || res.getResponseCode() >= 300) return;
+  var url = discordUrl(priority), code = 0, res = null;
+  if (url) {
+    res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
+      payload: JSON.stringify({ embeds: [orderEmbed(record, priority)] }), muteHttpExceptions: true });
+    code = res.getResponseCode();
+  }
+  if (code < 200 || code >= 300) {
+    // 依頼のチャンネルに送れなかった：注文を見落とさないように、「お知らせ」に文で知らせる（だまって終わらない）
+    Logger.log("注文のDiscord通知に失敗 " + code + (res ? "：" + String(res.getContentText()).slice(0, 200) : "（URLがありません）"));
+    notifyAdmin("⚠️ 新しい注文を「" + (priority ? "優先依頼" : "通常依頼") + "」のチャンネルに送れませんでした（" +
+      (url ? "Discordの返事 " + code : "ウェブフックのURLが入っていません") + "）\n受付番号: " + record["受付番号"] + "\n依頼者: " + record["依頼者"] +
+      "\nメニュー: " + record["希望メニュー"] + "\n金額: ¥" + Number(record["金額"]).toLocaleString("ja-JP") +
+      "\n" + appUrl() + "?page=admin&no=" + encodeURIComponent(record["受付番号"]) +
+      "\n※ Apps Scriptで関数 testDiscord を実行すると、どのチャンネルが届いていないか分かります");
+    return;
+  }
   var msgId = String((JSON.parse(res.getContentText()) || {}).id || "");
   if (msgId) ordersSheet().getRange(row, MSG_ID_COL).setValue(msgId);
 }
