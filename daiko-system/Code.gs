@@ -144,7 +144,8 @@ function doGet(e) {
   }
   var t = HtmlService.createTemplateFromFile("form");
   t.menusJson = JSON.stringify(CONFIG.MENUS);
-  t.shopJson = page === "shop" ? JSON.stringify(shopList()) : "null"; // アカウント販売のページは、同じフォームを「販売の形」で出す
+  // アカウント販売のページは、同じフォームを「販売の形」で出す（ゲームごとに分けて見せるので、ゲームの一覧も渡す）
+  t.shopJson = page === "shop" ? JSON.stringify({ games: SHOP.GAMES, items: shopList() }) : "null";
   t.appTitle = page === "shop" ? "アカウント販売" : CONFIG.APP_TITLE;
   t.requirePhoto = CONFIG.REQUIRE_PHOTO ? "true" : "false";
   return t.evaluate()

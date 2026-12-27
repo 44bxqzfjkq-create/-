@@ -20,7 +20,13 @@
       .hint{font-size:12px;color:var(--sub);margin-top:6px;}
       .notice{background:#fff8e6;border:1px solid #f0c36d;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
       .notice ul{margin:4px 0 10px;padding-left:18px;} .notice ul:last-child{margin-bottom:0;} .notice li{margin:3px 0;}
-      .game{font-weight:800;margin:14px 0 6px;} .game:first-child{margin-top:0;}
+      .games{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
+      .gtab{background:#fff;color:var(--text);border:2px solid var(--line);border-radius:10px;padding:10px 8px;font-size:15px;font-weight:800;cursor:pointer;display:flex;flex-direction:column;gap:2px;align-items:center;}
+      .gtab .gc{font-size:12px;font-weight:600;color:var(--sub);} .gtab.on{border-color:var(--accent);background:#eef6ee;} .gtab.none{opacity:.55;}
+      .item{gap:8px;} .item.picked{border-color:var(--accent);background:#eef6ee;}
+      .item .inm{flex:1;min-width:0;font-weight:700;} .item .ipr{font-weight:800;font-size:17px;white-space:nowrap;}
+      .item .ilf{font-size:12px;color:var(--sub);white-space:nowrap;} .item .ilf.few{color:var(--danger);font-weight:700;}
+      .soldout{padding:14px;text-align:center;color:var(--sub);border:1px dashed var(--line);border-radius:8px;}
       .menu-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;font-size:15px;cursor:pointer;}
       .menu-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;}
       .receipt-note{background:#eef6ee;border:1px dashed #b7d7b8;color:var(--accent-d);border-radius:8px;padding:10px 12px;font-size:13px;}
@@ -162,20 +168,46 @@
       function buildShop(list){
         document.getElementById("lead").innerHTML = "買いたいアカウントを<b>1つ</b>選んで、お支払いのあとに送信してください。";
         document.getElementById("reqLabel").textContent = "ご購入者";
-        document.getElementById("menuHint").textContent = "1回のご注文で、1つ選べます。お支払いを確認したあと、LINEでお渡しします。";
+        document.getElementById("menuHint").textContent = "ゲームを選んで、買いたいアカウントを1つ選んでください。お支払いを確認したあと、LINEでお渡しします。";
         document.getElementById("tsumOnly").style.display = "none";
         document.getElementById("amount").readOnly = true;
         document.getElementById("amountHint").textContent = "選んだ商品の金額が、自動で入ります。";
-        if (!SHOP.length) { list.innerHTML = '<div class="err">ただいま在庫がありません🙏 入荷までお待ちください。</div>'; document.getElementById("submitBtn").disabled = true; return; }
-        var game = "";
-        SHOP.forEach(function(p, i){
-          if (p.game !== game) { game = p.game; var h = document.createElement("div"); h.className = "game"; h.textContent = "🎮 " + game; list.appendChild(h); }
-          var row = document.createElement("label"); row.className = "menu-row";
-          var rb = document.createElement("input"); rb.type = "radio"; rb.name = "shopItem"; rb.value = i; rb.className = "shopChk";
-          rb.addEventListener("change", function(){ document.getElementById("amount").value = p.price; });
-          var span = document.createElement("span"); span.textContent = p.name + "　¥" + Number(p.price).toLocaleString("ja-JP") + "（残り" + p.left + "）";
-          row.appendChild(rb); row.appendChild(span); list.appendChild(row);
+        // ゲームごとに見やすく：上にゲームのボタンを並べて、選んだゲームの商品だけを下に出す
+        var items = SHOP.items || [], games = (SHOP.games || []).slice();
+        items.forEach(function(p){ if (games.indexOf(p.game) < 0) games.push(p.game); }); // 一覧にないゲームも出す
+        var left = function(g){ return items.filter(function(p){ return p.game === g; }).reduce(function(t, p){ return t + p.left; }, 0); };
+        if (!items.length) { list.innerHTML = '<div class="err">ただいま在庫がありません🙏 入荷までお待ちください。</div>'; document.getElementById("submitBtn").disabled = true; return; }
+        var tabs = document.createElement("div"); tabs.className = "games";
+        var box = document.createElement("div");
+        list.appendChild(tabs); list.appendChild(box);
+        function show(g){
+          Array.prototype.forEach.call(tabs.children, function(t){ t.className = "gtab" + (t.getAttribute("data-g") === g ? " on" : "") + (left(t.getAttribute("data-g")) ? "" : " none"); });
+          document.getElementById("amount").value = 0;
+          box.innerHTML = "";
+          var mine = items.filter(function(p){ return p.game === g; });
+          if (!mine.length) { box.innerHTML = '<div class="soldout">「' + g.replace(/[&<>]/g, "") + '」は、ただいま在庫がありません🙏</div>'; return; }
+          mine.forEach(function(p){
+            var row = document.createElement("label"); row.className = "menu-row item";
+            var rb = document.createElement("input"); rb.type = "radio"; rb.name = "shopItem"; rb.value = items.indexOf(p); rb.className = "shopChk";
+            rb.addEventListener("change", function(){
+              document.getElementById("amount").value = p.price;
+              Array.prototype.forEach.call(box.children, function(r){ r.className = "menu-row item" + (r === row ? " picked" : ""); });
+            });
+            var nm = document.createElement("span"); nm.className = "inm"; nm.textContent = p.name;
+            var pr = document.createElement("span"); pr.className = "ipr"; pr.textContent = "¥" + Number(p.price).toLocaleString("ja-JP");
+            var lf = document.createElement("span"); lf.className = "ilf" + (p.left <= 2 ? " few" : ""); lf.textContent = "残り" + p.left;
+            row.appendChild(rb); row.appendChild(nm); row.appendChild(lf); row.appendChild(pr); box.appendChild(row);
+          });
+        }
+        games.forEach(function(g){
+          var t = document.createElement("button"); t.type = "button"; t.setAttribute("data-g", g);
+          var n = left(g);
+          t.innerHTML = '<span class="gn"></span><span class="gc">' + (n ? "在庫 " + n : "売り切れ") + '</span>';
+          t.firstChild.textContent = g;
+          t.addEventListener("click", function(){ show(g); });
+          tabs.appendChild(t);
         });
+        show(games.filter(left)[0] || games[0]); // 最初は、在庫のあるゲームを開く
       }
 
       (function(){
@@ -249,7 +281,7 @@
       function failed(err){ setMsg("通信エラー: " + (err && err.message ? err.message : err), true); var btn = document.getElementById("submitBtn"); btn.disabled = false; btn.textContent = "送信する"; }
 
       function onShopSubmit(){
-        var pick = document.querySelector(".shopChk:checked"), p = pick ? SHOP[Number(pick.value)] : null;
+        var pick = document.querySelector(".shopChk:checked"), p = pick ? SHOP.items[Number(pick.value)] : null;
         var requester = document.getElementById("requester").value;
         if (!p) { setMsg("商品を1つ選んでください。", true); return; }
         if (!requester.trim()) { setMsg("ご購入者（LINE表示名）を入力してください。", true); return; }
