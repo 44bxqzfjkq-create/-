@@ -24,6 +24,12 @@ var CONFIG = {
   },
   SHEET_NAME: "受付",
   HEADER: ["受付日時", "受付番号", "依頼者", "希望メニュー", "数量", "金額", "連絡先", "備考", "支払い写真", "ステータス"],
+  // 注文フォームのいちばん上に出す「お知らせ」。UNTIL の日になったら、自動で出なくなる（古いお知らせが残らないように）。
+  // 文を変えるときは TEXT を、出す期間を変えるときは UNTIL（yyyy/MM/dd）を書き換える。出したくないときは TEXT を "" にする
+  NOTICE: {
+    UNTIL: "2027/01/04",
+    TEXT: "🎍 年末年始は、ご注文が集中しています。\n納品まで、いつもより時間がかかることがあります。\n\n⚡ お急ぎの方は「依頼優先権（＋300円）」を付けると、先に対応します。\n🛡 「BAN保証（＋300円）」は、注意事項を守っていただいた場合に限ります。"
+  },
   STATUSES: ["未対応", "代行中", "再入力待ち", "納品済", "完了", "保留"], // 保留：いったん横に置く（管理ページの「要対応」と代行者ページから消える。お客さんには何も届かない）
   DEFAULT_STATUS: "未対応",
   RECEIPT_PREFIX: "T",
@@ -148,10 +154,18 @@ function doGet(e) {
   t.shopJson = page === "shop" ? JSON.stringify({ games: SHOP.GAMES, items: shopList() }) : "null";
   t.appTitle = page === "shop" ? "アカウント販売" : CONFIG.APP_TITLE;
   t.requirePhoto = CONFIG.REQUIRE_PHOTO ? "true" : "false";
+  t.noticeJson = JSON.stringify(page === "shop" ? "" : formNotice()); // 年末年始の混雑などのお知らせ（ツムツムの注文フォームだけ）
   return t.evaluate()
     .setTitle(CONFIG.APP_TITLE)
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/** 注文フォームのいちばん上に出すお知らせ（期間を過ぎていたら、空）*/
+function formNotice() {
+  var n = CONFIG.NOTICE || {};
+  if (!n.TEXT) return "";
+  return Utilities.formatDate(new Date(), CONFIG.TIMEZONE, "yyyy/MM/dd") < String(n.UNTIL || "") ? String(n.TEXT) : "";
 }
 
 // ===== お客さん：注文を受け取る =====

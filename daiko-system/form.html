@@ -19,6 +19,7 @@
       textarea{min-height:80px;resize:vertical;}
       .hint{font-size:12px;color:var(--sub);margin-top:6px;}
       .notice{background:#fff8e6;border:1px solid #f0c36d;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
+      #topNotice{white-space:pre-line;font-size:14px;font-weight:700;}
       .notice ul{margin:4px 0 10px;padding-left:18px;} .notice ul:last-child{margin-bottom:0;} .notice li{margin:3px 0;}
       /* ===== アカウント販売のページ（body.shop のときだけ）===== */
       #shopHero{background:linear-gradient(135deg,#0b2350,#27408b);color:#fff;border-radius:16px;padding:18px 16px;margin-bottom:12px;}
@@ -74,6 +75,7 @@
       <p class="lead" id="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
 
       <div class="card" id="formCard">
+        <div class="field notice" id="topNotice" style="display:none"></div><!-- 年末年始の混雑などのお知らせ（期間のあいだだけ出る）-->
         <div class="field" id="fReceipt">
           <label>受付番号</label>
           <div class="receipt-note">送信後に自動で発行されます（例: T-YYYYMMDD-001）。</div>
@@ -118,6 +120,7 @@
           <ul>
             <li>1か月（1日〜月末）に<b>2.14億コイン以上</b>かせぐとBANされます（次の月の1日にリセット）</li>
             <li>代行によるアカウントの停止は、<b>自己責任</b>でお願いします（BAN保証つきの方は、保証のとおり対応します）</li>
+            <li><b>BAN保証</b>は、上の注意事項を守っていただいた場合に限ります。守らなかった場合は、<b>保証の対象外</b>です</li>
           </ul>
         </div>
 
@@ -178,6 +181,7 @@
     <script id="menusData" type="application/json"><?!= menusJson ?></script>
     <script id="reqPhotoData" type="application/json"><?!= requirePhoto ?></script>
     <script id="shopData" type="application/json"><?!= shopJson ?></script>
+    <script id="noticeData" type="application/json"><?!= noticeJson ?></script>
     <script>
       var MENUS = {};
       var REQUIRE_PHOTO = false;
@@ -185,6 +189,11 @@
       try { REQUIRE_PHOTO = JSON.parse(document.getElementById("reqPhotoData").textContent || "false"); } catch (e) {}
 
       var photoData = null;
+      // いちばん上のお知らせ（サーバーが、期間のあいだだけ文を渡してくる）
+      try {
+        var noticeText = JSON.parse(document.getElementById("noticeData").textContent || '""');
+        if (noticeText) { var tn = document.getElementById("topNotice"); tn.textContent = noticeText; tn.style.display = "block"; }
+      } catch (e) {}
       // アカウント販売のページ（?page=shop）のときは、在庫のある商品の一覧が入る。ふつうの注文フォームでは null
       var SHOP = null;
       try { SHOP = JSON.parse(document.getElementById("shopData").textContent || "null"); } catch (e) {}

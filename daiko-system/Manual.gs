@@ -93,6 +93,7 @@ var MANUAL_TEXT = `
 【BAN保証】（300円）
 - 代行でアカウントがBANされることは、ほぼありません。
 - BAN保証をつけていて、もしBANされた場合は、返金します。さらに、新しいアカウントで、お好きな内容の代行をご指定いただけます。
+- BAN保証は、【ご注文前の確認】と【注意事項】を守っていただいた場合に限ります。守らなかった場合（たとえば、1か月に2.14億コイン以上かせいだ場合）は、保証の対象外です。
 - 実際にBANされたという連絡が来たら、担当者が対応します。
 
 【依頼優先権】（300円）
@@ -127,5 +128,6 @@ function buildPriceList() {
 
 /** AIに渡すマニュアル全文（本文＋料金表） */
 function buildManual() {
-  return MANUAL_TEXT.trim() + "\n\n【料金表】\n" + buildPriceList();
+  var notice = typeof formNotice === "function" ? formNotice() : ""; // 年末年始の混雑など、今だけのお知らせ（期間を過ぎたら入らない）
+  return MANUAL_TEXT.trim() + "\n\n【料金表】\n" + buildPriceList() + (notice ? "\n\n【いまのお知らせ】\n" + notice : "");
 }

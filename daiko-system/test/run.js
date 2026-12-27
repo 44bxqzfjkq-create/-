@@ -2341,6 +2341,21 @@ test("Discordが混み合っていて断られても（429）、少し待って�
   assert.strictEqual(discordCalls(env).length, n + 2, "文の知らせを送り直していない");
 });
 
+// ---------------- 5k12. 注文フォームのお知らせ（期間のあいだだけ）----------------
+test("お知らせ：期間のあいだだけ、注文フォームとAIのマニュアルに入る／期間を過ぎたら自動で消える／保証の決まりはずっと残る", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const N = env.run("CONFIG").NOTICE, ymd = (d) => new Date(Date.now() + d * 86400000 + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, "/");
+  N.UNTIL = ymd(2);
+  assert.ok(env.run("formNotice")().indexOf("年末年始") >= 0 && env.run("formNotice")().indexOf("依頼優先権") >= 0);
+  assert.ok(env.run("buildManual")().indexOf("【いまのお知らせ】") >= 0);
+  N.UNTIL = ymd(0); // 当日になったら出ない
+  assert.strictEqual(env.run("formNotice")(), "");
+  assert.ok(env.run("buildManual")().indexOf("【いまのお知らせ】") < 0, "期間を過ぎたのに、AIがお知らせを伝える");
+  N.UNTIL = ymd(2); N.TEXT = "";
+  assert.strictEqual(env.run("formNotice")(), "");
+  assert.ok(env.run("buildManual")().indexOf("保証の対象外") >= 0 && env.run("matchFixedReply")("注意事項").indexOf("保証の対象外") >= 0);
+});
+
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
