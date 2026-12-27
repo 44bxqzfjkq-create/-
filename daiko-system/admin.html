@@ -9,6 +9,7 @@
   body{margin:0;font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;background:var(--bg);color:var(--text);}
   .wrap{max-width:900px;margin:0 auto;padding:12px;}
   input,textarea,button{font-size:16px;font-family:inherit;}
+  #q{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;margin:8px 0 2px;background:#fff;}
   input[type=password],textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;}
   button{padding:10px 14px;border:none;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;cursor:pointer;}
   button.gray{background:#8a94a0;} button.amber{background:#d99a00;} button.blue{background:#2b6cb0;}
@@ -71,6 +72,7 @@
 
   <div id="main" style="display:none">
     <div class="tiles" id="tiles"></div>
+    <input id="q" type="search" placeholder="🔍 受付番号・名前でさがす" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div class="tabs" id="tabs"></div>
     <div class="layout">
       <div class="list" id="list"></div>
@@ -129,7 +131,7 @@
     google.script.run.withSuccessHandler(function(r){
       if (r && r.ok) {
         $("login").style.display = "none"; $("main").style.display = "block";
-        LIST = r.list; renderAll(); loadStats();
+        LIST = r.list; renderAll(); loadStats(); openFromLink();
       } else { $("lerr").textContent = "パスワードが違います。"; }
     }).withFailureHandler(function(e){ $("lerr").textContent = "エラー: " + (e && e.message ? e.message : e); }).adminList(KEY);
   }
@@ -145,6 +147,18 @@
     }).adminStats(KEY);
   }
 
+  /** 受付番号がまるごと入っていて1件に決まったら、そのまま開く（名前を打っているとちゅうでは開かない）*/
+  function search(){
+    renderList();
+    var items = /^t-\d{8}-\d{3}$/.test(query()) ? LIST.filter(visible) : [];
+    if (items.length === 1 && items[0].no !== CUR) { CUR = items[0].no; JUMP = true; renderList(); loadDetail(); }
+  }
+  $("q").addEventListener("input", search);
+  /** Discordの通知から開いたとき（リンクに &no=受付番号 が付いている）は、その依頼をすぐ開く */
+  function openFromLink(){
+    try { google.script.url.getLocation(function(loc){ var no = loc && loc.parameter && loc.parameter.no; if (no) { $("q").value = no; search(); } }); } catch (e) {}
+  }
+
   function renderAll(){ renderTabs(); renderList(); if (CUR) loadDetail(); }
 
   function renderTabs(){
@@ -157,7 +171,14 @@
     });
   }
 
+  /** さがす言葉。「受付番号 T-20261226-001 コード 28faec」のようなLINEの文を貼ったら、受付番号だけ取り出す */
+  function query(){
+    var q = $("q").value.trim(), m = /T-\d{8}-\d{3}/i.exec(q);
+    return (m ? m[0] : q).toLowerCase();
+  }
   function visible(o){
+    var q = query();
+    if (q) return (o.no + " " + o.requester + " " + o.menu).toLowerCase().indexOf(q) >= 0; // さがしているときは、完了や保留もふくめて全部から
     if (FILTER === "すべて") return true;
     if (FILTER === "要対応") return todo(o);
     return o.status === FILTER;

@@ -531,7 +531,7 @@ function notifyDiscord(record, row) {
 function orderEmbed(record, priority) {
   return {
     title: priority ? "🔴 優先依頼" : "🆕 新しい依頼",
-    url: appUrl() + "?page=admin",
+    url: appUrl() + "?page=admin&no=" + encodeURIComponent(record["受付番号"]), // 通知のタイトルを押すと、管理ページでその依頼がすぐ開く
     color: priority ? 15158332 : 3066993,
     fields: [
       { name: "依頼者(LINE名)", value: String(record["依頼者"] || "-"), inline: true },
