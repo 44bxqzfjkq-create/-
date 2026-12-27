@@ -279,6 +279,8 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const p = env.run("buildSystemStatic")();
     ["「じょーじ」", "【話し方】", "まず、聞かれたことにまっすぐ答えます", "【返事の例】", "need_staff: true",
      "うそはつかずに", "【未設定】のこと", "【マニュアル】", "1行は全角14文字"].forEach(k => assert.ok(p.indexOf(k) >= 0, "入っていない: " + k));
+    // お店のことはマニュアルだけ。アプリの使い方などの一般的なことは、知っている範囲で答えてよい。トラブルは担当者へ
+    ["下の【マニュアル】に書いてあることだけで答えます", "一般的なこと", "確かに知っている範囲で答えます", "作り話をせずに need_staff", "担当者につなぎます"].forEach(k => assert.ok(p.indexOf(k) >= 0, "入っていない: " + k));
   });
   test("AIの長い返事は、句読点のところで改行し直して、スマホで変に折り返さない", () => {
     const wrap = (t) => env.run("wrapForPhone")(t, 14);
