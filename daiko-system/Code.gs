@@ -277,7 +277,7 @@ function savePhotoToDrive(image, receiptNo) {
 }
 
 /**
- * フォームからの「送り直し」の相手を探す：同じメールアドレス・同じメニューで、まだ納品していない24時間以内の依頼のうち、
+ * フォームからの「送り直し」の相手を探す：同じメールアドレス・同じメニューで、進んでいる（未対応・代行中・再入力待ち）24時間以内の依頼のうち、
  * アカウントの中身（パスワードなど）が違うもの。なければ 0。
  * まったく同じ中身のときは、同じ商品をもう1つ頼んだのかもしれないので、今までどおり新しい依頼にする
  */
@@ -290,7 +290,8 @@ function findResubmitRow(sheet, account, menu) {
   var v = sheet.getRange(2, 1, last - 1, CONFIG.HEADER.length).getValues();
   for (var i = v.length - 1; i >= 0; i--) {
     var st = normStatus(v[i][col("ステータス") - 1]), old = String(v[i][col("連絡先") - 1]);
-    if (st === "納品済" || st === "完了" || String(v[i][col("希望メニュー") - 1]) !== menu) continue;
+    // まとめる相手は、今まさに進んでいる依頼だけ。保留の依頼にまとめると、「要対応」にも代行者ページにも出ないまま、見落としてしまう
+    if ((st !== "未対応" && st !== "代行中" && st !== "再入力待ち") || String(v[i][col("希望メニュー") - 1]) !== menu) continue;
     if (fmtCell(v[i][col("受付日時") - 1]) < since || old === account || accountKey(old) !== key) continue;
     return i + 2;
   }
@@ -1147,6 +1148,79 @@ function setup() {
   ls.getRange(2, 4, Math.max(ls.getMaxRows() - 1, 1), 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(LINE_STATUSES, true).build());
   Logger.log("セットアップ完了。次は checkSecrets を実行してください。");
+}
+
+/**
+ * 全部の確認：ファイルを貼り替えたあとに、これを1回 ▷実行して、実行ログを見る（鍵の中身は出しません）。
+ * 「ファイルが新しい中身か → 設定 → シート → 時間で動く係 → LINE → Discord → AI」の順に確かめる。
+ * ★ が付いた行が、直すところ。AIの確認で、1〜数円かかります。Discordの各チャンネルには、テストの文が1通ずつ届きます。
+ */
+function checkAll() {
+  var bad = 0;
+  function say(ok, msg) { if (!ok) bad++; Logger.log((ok ? "✅ " : "★ ") + msg); }
+  function fn(name) { try { return typeof eval(name) === "function"; } catch (e) { return false; } } // 名前は下に書いた決まったものだけ
+
+  Logger.log("━━ 1. ファイル（新しい中身が、正しい場所に貼られているか）━━");
+  say(fn("submitShopOrder") && fn("resendLastOrderNotice") && fn("workerCall"), "コード.gs");
+  say(fn("handleCallReply") && fn("intentKey") && fn("handleBlocked") && fn("doPost"), "Bot.gs" + (fn("doPost") ? "" : "（doPost がありません：LINEに返事ができません）"));
+  say(fn("weeklyMeeting") && fn("accountKey"), "AiStaff.gs");
+  var manual = ""; try { manual = buildManual(); } catch (e) {}
+  say(manual.indexOf("【注意事項】") >= 0 && manual.indexOf("確認番号は、1分ほど") >= 0, "Manual.gs");
+  var fixedOk = false; try { fixedOk = String(FIXED_REPLIES["注意事項"]).indexOf("確認番号") >= 0 && !!matchFixedReply("料金"); } catch (e) {}
+  say(fixedOk, "FixedReplies.gs");
+  [["form", ["shopData", "確認番号の入力", "acPass"]], ["fix", ["acPass"]], ["admin", ["openFromLink", "LINEの名前", "保留"]], ["worker", ["data-call", "data-copy"]]].forEach(function (f) {
+    var html = null; try { html = HtmlService.createHtmlOutputFromFile(f[0]).getContent(); } catch (e) {}
+    if (html === null) { say(false, f[0] + ".html が見つかりません（ファイルの名前を確かめてください）"); return; }
+    var miss = f[1].filter(function (w) { return html.indexOf(w) < 0; });
+    say(!miss.length, f[0] + ".html" + (miss.length ? "（古い中身か、別のファイルの中身です）" : ""));
+  });
+
+  Logger.log("━━ 2. 設定（スクリプト プロパティ）━━");
+  var missing = ["LINE_TOKEN", "CLAUDE_API_KEY", "WEBHOOK_KEY", "ADMIN_KEY", "WORKER_KEY", "DISCORD_NORMAL", "DISCORD_PRIORITY", "LINE_BASIC_ID"].filter(function (n) { return !prop(n); });
+  say(!missing.length, missing.length ? "入っていない設定：" + missing.join("、") : "必須の設定は、全部入っています");
+  say(!isTestMode(), isTestMode() ? "テストモードになっています（TEST_USER_ID の人にしか返事をしません）" : "本番モードです");
+
+  Logger.log("━━ 3. シート ━━");
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  [CONFIG.SHEET_NAME, BOT.SHEET_LINE, SHOP.SHEET].forEach(function (n) { say(!!ss.getSheetByName(n), "「" + n + "」シート" + (ss.getSheetByName(n) ? "" : " がありません（関数 setup を実行してください）")); });
+  var ignored = [], ls = ss.getSheetByName(BOT.SHEET_LINE);
+  if (ls && ls.getLastRow() >= 2) ls.getRange(2, 2, ls.getLastRow() - 1, 3).getValues().forEach(function (r) { if (String(r[2]) === "無視") ignored.push(String(r[0]) || "（名前なし）"); });
+  if (ignored.length) Logger.log("⚠️ ボットが返事をしない「無視」の人が " + ignored.length + "人います：" + ignored.slice(0, 10).join("、") + "（まちがいなら、LINE記録シートのD列を「ボット対応」に）");
+
+  Logger.log("━━ 4. 時間で動く係（トリガー）━━");
+  var have = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+  var lack = ["onStatusEdit", "remindUnhandled", "sendDueStaffNotices", "dailySummary", "weeklyMeeting", "monthlyTsumSchedule"].filter(function (n) { return have.indexOf(n) < 0; });
+  say(!lack.length, lack.length ? "動いていない係：" + lack.join("、") + "（関数 setup を実行してください）" : "全部動いています");
+
+  Logger.log("━━ 5. LINE ━━");
+  var get = function (path) {
+    try { var r = UrlFetchApp.fetch("https://api.line.me" + path, { headers: { Authorization: "Bearer " + prop("LINE_TOKEN") }, muteHttpExceptions: true });
+      return { code: r.getResponseCode(), data: JSON.parse(r.getContentText() || "{}") }; } catch (e) { return { code: 0, data: {} }; }
+  };
+  var info = get("/v2/bot/info");
+  say(info.code === 200, info.code === 200 ? "LINEの鍵（LINE_TOKEN）は使えます" : "LINEの鍵（LINE_TOKEN）が使えません（LINEの返事 " + info.code + "）");
+  if (info.code === 200) say(String(info.data.basicId || "").replace("@", "") === String(prop("LINE_BASIC_ID")).replace("@", ""), "LINE_BASIC_ID は、この公式LINEのIDと" + (String(info.data.basicId || "").replace("@", "") === String(prop("LINE_BASIC_ID")).replace("@", "") ? "合っています" : "ちがいます"));
+  var hook = get("/v2/bot/channel/webhook/endpoint");
+  if (hook.code === 200) {
+    var ep = String(hook.data.endpoint || "");
+    say(hook.data.active === true, hook.data.active === true ? "LINEの「Webhookの利用」はオンです" : "LINEの「Webhookの利用」がオフです（LINE Developersでオンにしてください）");
+    say(ep.split("?")[0] === appUrl().split("?")[0], ep.split("?")[0] === appUrl().split("?")[0] ? "LINEのWebhookのURLは、このシステムのURLです" : "LINEのWebhookのURLが、このシステムのURLとちがいます");
+    say(ep.indexOf("key=" + prop("WEBHOOK_KEY")) >= 0 || ep.indexOf("key=" + encodeURIComponent(prop("WEBHOOK_KEY"))) >= 0, "LINEのWebhookのURLの合言葉（key=）は、WEBHOOK_KEY と" + (ep.indexOf("key=" + prop("WEBHOOK_KEY")) >= 0 || ep.indexOf("key=" + encodeURIComponent(prop("WEBHOOK_KEY"))) >= 0 ? "合っています" : "ちがいます（ボットが全部の連絡を無視します）"));
+  } else say(false, "LINEのWebhookの設定を読めませんでした（LINEの返事 " + hook.code + "）");
+
+  Logger.log("━━ 6. Discord（各チャンネルに、テストの文が届きます）━━");
+  var d = testDiscord();
+  d.forEach(function (r) { if (!r.ok && prop(r.key)) bad++; });
+  if (ticketEnabled()) Logger.log("⚠️ 注文チケットの設定が入っています（注文は、依頼のチャンネルではなくチケットに届きます）");
+
+  Logger.log("━━ 7. AI ━━");
+  try {
+    var a = callClaude("「OK」とだけ答えてください。", "これは動作の確認です。", [{ role: "user", content: "テスト" }], 2000);
+    say(!!String(a).trim(), "AIが返事をしました");
+  } catch (e) { say(false, "AIが使えません：" + clip(String(e && e.message ? e.message : e), 200)); }
+
+  Logger.log(bad ? "━━ ★ 直すところが " + bad + " 個あります。上の ★ の行を見てください ━━" : "━━ ✅ 全部OKです。最後に「デプロイを管理 → ✏️ → 新バージョン → デプロイ」を忘れずに ━━");
+  return { bad: bad };
 }
 
 /** 秘密の設定がそろっているか確認します（中身は表示しません）*/

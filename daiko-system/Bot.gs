@@ -606,23 +606,32 @@ function buildSystemDynamic(rec, orders) {
 function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
   var key = prop("CLAUDE_API_KEY");
   if (!key) throw new Error("CLAUDE_API_KEY が未設定です");
-  var res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", {
-    method: "post", contentType: "application/json",
-    headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
-    payload: JSON.stringify({
-      model: BOT.MODEL,
-      max_tokens: maxTokens || BOT.MAX_TOKENS,
-      output_config: { effort: BOT.EFFORT },
-      system: [
-        { type: "text", text: systemStatic, cache_control: { type: "ephemeral" } },
-        { type: "text", text: systemDynamic }
-      ],
-      messages: messages
-    }),
-    muteHttpExceptions: true
-  });
+  var payload = {
+    model: BOT.MODEL,
+    max_tokens: maxTokens || BOT.MAX_TOKENS,
+    output_config: { effort: BOT.EFFORT },
+    system: [
+      { type: "text", text: systemStatic, cache_control: { type: "ephemeral" } },
+      { type: "text", text: systemDynamic }
+    ],
+    messages: messages
+  };
+  var post = function () {
+    return UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", {
+      method: "post", contentType: "application/json",
+      headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+      payload: JSON.stringify(payload), muteHttpExceptions: true
+    });
+  };
+  var res = post();
   var code = res.getResponseCode();
   var body = res.getContentText();
+  if (code === 400 && /output_config|effort/.test(body)) {
+    // 「考える量」の指定を受け付けない設定のとき：その指定だけ外して、もう一度呼ぶ（AIが全部止まって、全員が担当者行きにならないように）
+    Logger.log("AIが「考える量」の指定を受け付けなかったので、指定なしで呼び直します：" + clip(body, 200));
+    delete payload.output_config;
+    res = post(); code = res.getResponseCode(); body = res.getContentText();
+  }
   if (code !== 200) throw new Error("Claude API エラー " + code + " " + clip(body, 120));
   var data = JSON.parse(body);
   recordAiUsage(data.usage);
@@ -1011,14 +1020,15 @@ function doPost(e) {
  * まだ始めていない注文（未対応・再入力待ち）は「保留」に移す。代行中・納品済は、そのままにして知らせるだけ
  */
 function handleBlocked(userId) {
-  PropertiesService.getDocumentProperties().setProperty("blocked_" + userId, String(Date.now()));
   cancelStaffNotice(userId);
   var sheet = ordersSheet(), orders = ordersOfUser(sheet, userId), moved = [], kept = [];
+  if (!orders.length) return; // 注文のない人は、印も付けない・知らせない（印がたまり続けないように）
+  PropertiesService.getDocumentProperties().setProperty("blocked_" + userId, String(Date.now()));
   orders.forEach(function (o) {
     if (o.status === "未対応" || o.status === "再入力待ち") { setOrderStatus(sheet, o.row, "保留", {}); moved.push(o.receiptNo); }
     else if (o.status === "代行中" || o.status === "納品済") kept.push(o.receiptNo + "（" + o.status + "）");
   });
-  if (!moved.length && !kept.length) return; // 注文のない人は、知らせない
+  if (!moved.length && !kept.length) return; // 終わった注文しかない人は、知らせない
   notifyStaffChannel(staffHeader(getLineRecord(userId).name, moved[0] || "") + "\n🚫 このお客さんに、公式LINEをブロックされました（こちらからは、もう何も送れません）" +
     (moved.length ? "\n⏸ まだ始めていない注文を「保留」に移しました：" + moved.join("、") : "") +
     (kept.length ? "\n⚠️ 進んでいる注文があります：" + kept.join("、") + "\n　納品のお知らせは届きません。どうするか決めてください" : ""));

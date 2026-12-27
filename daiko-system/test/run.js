@@ -171,6 +171,8 @@ function makeEnv(props, opts) {
           if (next.raw) return res(200, JSON.stringify(next.raw));
           return res(200, JSON.stringify({ content: [{ type: "text", text: next.text }], usage: { input_tokens: 1000, output_tokens: 1000, cache_read_input_tokens: 10000 } }));
         }
+        if (/\/v2\/bot\/info$/.test(url)) return lineQuota.tokenBad ? res(401, "{}") : res(200, JSON.stringify({ basicId: "@abc123" }));
+        if (/\/webhook\/endpoint$/.test(url)) return res(200, JSON.stringify(lineQuota.webhook || { endpoint: "https://script.google.com/macros/s/TEST/exec?key=secretkey", active: true }));
         if (url.indexOf("/profile/") >= 0) return lineQuota.profileFail ? res(404, "{}") : res(200, JSON.stringify({ displayName: "花子" }));
         if (/\/message\/quota$/.test(url)) return res(200, JSON.stringify(lineQuota.type === "limited" ? { type: "limited", value: lineQuota.value } : { type: "none" }));
         if (/\/message\/quota\/consumption$/.test(url)) return res(200, JSON.stringify({ totalUsage: lineQuota.used }));
@@ -2215,6 +2217,49 @@ test("注文の通知：依頼のチャンネルに送れなかったら、だ�
   env.run("resendLastOrderNotice")();
   assert.strictEqual(discordCalls(env).filter(c => c.body && c.body.embeds).length, n + 1);
   assert.ok(env.logs.join("\n").indexOf("✅ 届きました") >= 0 && env.logs.join("\n").indexOf("pw1234") < 0);
+});
+
+// ---------------- 5k10. 全部の確認（貼り替えたあとに実行する）----------------
+test("全部の確認：そろっていれば全部OK／古いファイル・Webhookの合言葉ちがい・LINEの鍵・係の止まり・AIのエラーを見つける", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/api/webhooks/1/s", DISCORD_INFO: "https://discord.test/api/webhooks/2/i",
+    DISCORD_NORMAL: "https://discord.test/api/webhooks/3/n", DISCORD_PRIORITY: "https://discord.test/api/webhooks/4/p" })); env.run("setup")();
+  const files = {}; ["form", "fix", "admin", "worker"].forEach(f => files[f] = fs.readFileSync(path.join(root, f + ".html"), "utf8"));
+  env.run("HtmlService").createHtmlOutputFromFile = (n) => { if (!files[n]) throw new Error("no file"); return { getContent: () => files[n] }; };
+  const all = ["onStatusEdit", "remindUnhandled", "sendDueStaffNotices", "dailySummary", "weeklyMeeting", "monthlyTsumSchedule"];
+  let trig = all.slice(); env.run("ScriptApp").getProjectTriggers = () => trig.map(n => ({ getHandlerFunction: () => n }));
+  const run = () => { env.logs.length = 0; env.aiQueue.push({ text: "OK" }); const r = env.run("checkAll")(); env.aiQueue.length = 0; return [r.bad, env.logs.join("\n")]; };
+  let [bad, log] = run();
+  assert.strictEqual(bad, 0, log);
+  assert.ok(log.indexOf("全部OKです") >= 0 && log.indexOf("secretkey") < 0 && log.indexOf("adminpw") < 0 && log.indexOf("workerpw") < 0 && log.indexOf("Bearer") < 0, "鍵の中身をログに出した:\n" + log);
+  // 古い worker.html を貼ったまま
+  const keep = files.worker; files.worker = "<html>old</html>"; [bad, log] = run();
+  assert.ok(bad === 1 && log.indexOf("★ worker.html") >= 0, log); files.worker = keep;
+  // LINEのWebhookの合言葉がちがう／Webhookがオフ
+  env.lineQuota.webhook = { endpoint: "https://script.google.com/macros/s/TEST/exec?key=old", active: false }; [bad, log] = run();
+  assert.ok(bad === 2 && log.indexOf("合言葉") >= 0 && log.indexOf("ちがいます") >= 0 && log.indexOf("オフです") >= 0, log); env.lineQuota.webhook = null;
+  // LINEの鍵が使えない
+  env.lineQuota.tokenBad = true; [bad, log] = run(); assert.ok(bad >= 1 && log.indexOf("LINE_TOKEN）が使えません") >= 0, log); env.lineQuota.tokenBad = false;
+  // 時間で動く係が止まっている
+  trig = all.filter(n => n !== "sendDueStaffNotices"); [bad, log] = run(); assert.ok(bad === 1 && log.indexOf("sendDueStaffNotices") >= 0, log); trig = all.slice();
+  // AIがエラー
+  env.logs.length = 0; env.aiQueue.push({ error: 401, errorBody: '{"error":{"message":"invalid x-api-key"}}' });
+  const r = env.run("checkAll")(); assert.ok(r.bad === 1 && env.logs.join("\n").indexOf("AIが使えません") >= 0, env.logs.join("\n"));
+});
+test("AI：「考える量」の指定が受け付けられなかったら、指定なしで呼び直す（AIが全部止まらない）", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  env.aiQueue.push({ error: 400, errorBody: '{"error":{"message":"output_config: Extra inputs are not permitted"}}' }, { text: "OK" });
+  assert.strictEqual(env.run("callClaude")("s", "d", [{ role: "user", content: "x" }], 100), "OK");
+  const calls = env.fetchLog.filter(c => c.url.indexOf("api.anthropic.com") >= 0);
+  assert.ok(calls[0].body.output_config && !calls[1].body.output_config, "2回目も同じ指定で呼んだ");
+});
+test("送り直し：保留の依頼にはまとめない（見えない場所に入って見落とすため、新しい依頼にする）", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const sub = (c) => env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "ほりゅう", amount: 300, contact: c, note: "", image: IMG });
+  const a = sub("hold2@x.com:pass1111");
+  env.run("adminSetStatus")("adminpw", a.receiptNo, "保留");
+  const b = sub("hold2@x.com:pass2222");
+  assert.ok(b.ok && b.receiptNo !== a.receiptNo, "保留の依頼にまとめた");
+  assert.strictEqual(env.sheets["受付"].getLastRow() - 1, 2);
 });
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
