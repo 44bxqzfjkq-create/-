@@ -1444,10 +1444,11 @@ function testDiscord() {
     if (!/^https:\/\/(discord\.com|discordapp\.com|discord\.test)\/api\/webhooks\//.test(url)) return { key: ch.key, ok: false, why: "★ DiscordのウェブフックURLではないようです" };
     var code = 0;
     try {
-      code = UrlFetchApp.fetch(url, { method: "post", contentType: "application/json", muteHttpExceptions: true,
+      code = discordFetch(url, { method: "post", contentType: "application/json", muteHttpExceptions: true,
         payload: JSON.stringify({ content: "✅ テスト送信：このチャンネルは「" + ch.name + "」用です" }) }).getResponseCode();
     } catch (e) {}
-    return { key: ch.key, ok: code >= 200 && code < 300, why: code === 404 ? "★ このURLは消されています（作り直してください）" : "★ 送れませんでした（" + code + "）" };
+    return { key: ch.key, ok: code >= 200 && code < 300, why: code === 404 ? "★ このURLは消されています（作り直してください）"
+      : code === 429 ? "★ Discordが混み合っていて、今は送れませんでした（URLは合っています。1分ほど待って、もう一度試してください）" : "★ 送れませんでした（" + code + "）" };
   });
   results.forEach(function (r, i) { Logger.log((r.ok ? "✅ " : "　 ") + DISCORD_CHANNELS[i].name + "（" + r.key + "）：" + (r.ok ? "届きました" : r.why)); });
   return results;

@@ -493,6 +493,23 @@ function discordUrl(isPriority) {
   return prop(isPriority ? "DISCORD_PRIORITY" : "DISCORD_NORMAL");
 }
 
+/**
+ * Discordに送る。Discordが混み合っていて断られたとき（429）は、少し待ってから、あと2回まで送り直す。
+ * Apps Scriptは、ほかの人と同じ通り道（Googleのサーバー）からDiscordに送るので、たまに「送りすぎ」として一時的に断られることがある。
+ * 送り直さないと、注文の通知がそのまま消えてしまう
+ */
+function discordFetch(url, options) {
+  var res = null;
+  for (var i = 0; i < 3; i++) {
+    res = UrlFetchApp.fetch(url, options);
+    if (res.getResponseCode() !== 429) return res;
+    var wait = 1;
+    try { wait = Number(JSON.parse(res.getContentText()).retry_after) || 1; } catch (e) {}
+    try { Utilities.sleep(Math.min(Math.max(wait, 0.3), 4) * 1000 + 200); } catch (e) {}
+  }
+  return res;
+}
+
 /** 指定のWebhookに送る（長い文章は、行の切れ目で1900文字ずつに分けて送る）*/
 function discordSend(url, text) {
   if (!url) return;
@@ -505,7 +522,7 @@ function discordSend(url, text) {
   if (cur) chunks.push(cur);
   chunks.forEach(function (c) {
     try {
-      UrlFetchApp.fetch(url, { method: "post", contentType: "application/json",
+      discordFetch(url, { method: "post", contentType: "application/json",
         payload: JSON.stringify({ content: c }), muteHttpExceptions: true });
     } catch (e) { Logger.log("Discord送信失敗: " + e); }
   });
@@ -522,7 +539,7 @@ function notifyDiscord(record, row) {
   var priority = isPriorityMenu(record["希望メニュー"]);
   var url = discordUrl(priority), code = 0, res = null;
   if (url) {
-    res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
+    res = discordFetch(url + "?wait=true", { method: "post", contentType: "application/json",
       payload: JSON.stringify({ embeds: [orderEmbed(record, priority)] }), muteHttpExceptions: true });
     code = res.getResponseCode();
   }
@@ -553,7 +570,7 @@ function resendLastOrderNotice() {
   Logger.log("いちばん新しい注文：" + rec["受付番号"] + "（" + rec["受付日時"] + "）状態：" + rec["ステータス"] + " → 「" + (priority ? "優先依頼" : "通常依頼") + "」のチャンネルに送ります");
   if (ticketEnabled()) Logger.log("※ 注文チケットの設定が入っています（チケットに送る設定のときは、依頼のチャンネルには届きません）");
   if (!url) { Logger.log("★ ウェブフックのURLが入っていません。"); return; }
-  var res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
+  var res = discordFetch(url + "?wait=true", { method: "post", contentType: "application/json",
     payload: JSON.stringify({ embeds: [orderEmbed(rec, priority)] }), muteHttpExceptions: true });
   var code = res.getResponseCode();
   Logger.log(code >= 200 && code < 300 ? "✅ 届きました（Discordの返事 " + code + "）。依頼のチャンネルを見てください。"

@@ -179,6 +179,7 @@ function makeEnv(props, opts) {
         if (/\/message\/push$/.test(url) && lineQuota.pushFail) return res(lineQuota.pushFail, '{"message":"You have reached your monthly limit."}');
         if (/\/message\/push$/.test(url) && lineQuota.pushRejectToken && (opts.headers || {}).Authorization === "Bearer " + lineQuota.pushRejectToken) return res(400, '{"message":"Failed to send messages"}');
         if (/\/message\/(multicast|broadcast)$/.test(url) && lineQuota.fail) return res(lineQuota.fail, '{"message":"limit"}');
+        if (url.indexOf("discord.test") >= 0 && discord.busy > 0) { discord.busy--; return res(429, '{"message":"You are being rate limited.","retry_after":0.5}'); } // Discordが混み合っているとき
         if (url.indexOf("discord.test/normal") >= 0 && discord.normalFail) return res(discord.normalFail, '{"message":"Unknown Webhook","code":10015}'); // 通常依頼のウェブフックがこわれているとき
         if (url.indexOf("discord.test") >= 0 && url.indexOf("wait=true") >= 0) return res(200, JSON.stringify({ id: "MSG" + fetchLog.length }));
         return res(200, "{}");
@@ -2322,6 +2323,22 @@ test("送り直し：保留の依頼にはまとめない（見えない場所�
   const b = sub("hold2@x.com:pass2222");
   assert.ok(b.ok && b.receiptNo !== a.receiptNo, "保留の依頼にまとめた");
   assert.strictEqual(env.sheets["受付"].getLastRow() - 1, 2);
+});
+
+// ---------------- 5k11. Discordが混み合っているとき（429）----------------
+test("Discordが混み合っていて断られても（429）、少し待って送り直す：注文の通知を落とさない", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
+  const embeds = () => discordCalls(env).filter(c => c.body && c.body.embeds).length;
+  env.discord.busy = 2; // 2回断られて、3回目で届く
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "こんざつ", amount: 300, contact: "busy@x.com:pw1234", note: "", image: IMG });
+  assert.ok(o.ok);
+  assert.strictEqual(embeds(), 3, "送り直していない");
+  assert.ok(String(env.sheets["受付"].getRange(2, env.run("MSG_ID_COL")).getValue()), "3回目で届いたのに、通知の番号が残っていない");
+  assert.ok(discordCalls(env).every(c => !(c.body && c.body.content && c.body.content.indexOf("送れませんでした") >= 0)), "届いたのに「送れませんでした」と知らせた");
+  // ふつうの知らせ（文）も送り直す
+  env.discord.busy = 1; const n = discordCalls(env).length;
+  env.run("notifyAdmin")("テスト");
+  assert.strictEqual(discordCalls(env).length, n + 2, "文の知らせを送り直していない");
 });
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
