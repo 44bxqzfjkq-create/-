@@ -273,7 +273,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const m = env.run("buildManual")();
     ["1時間〜3日", "5分〜24時間", "商品1つあたりの値段", "自動で完了になります", "キャンセルはできません", "こちらのミスがあった場合は、返金します", "BANされることは、ほぼありません"]
       .forEach(k => assert.ok(m.indexOf(k) >= 0, "マニュアルにない: " + k));
-    assert.ok(/【よくある質問】\s*【未設定】/.test(m), "よくある質問は、まだ担当者に回す");
+    assert.ok(/【よくある質問】\s*Q\. /.test(m) && m.indexOf("どこで見られますか") >= 0, "よくある質問に、メールアドレスとパスワードの見方がない");
   });
   test("AIへの指示に、お店の名前・話し方・返事の例・守ること・マニュアルが入る", () => {
     const p = env.run("buildSystemStatic")();
