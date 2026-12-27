@@ -538,6 +538,26 @@ function notifyDiscord(record, row) {
   if (msgId) ordersSheet().getRange(row, MSG_ID_COL).setValue(msgId);
 }
 
+/**
+ * 確認用：いちばん新しい注文の通知を、もう一度Discordに送ってみて、Discordの返事を実行ログに出す。
+ * 「注文は入っているのに、依頼のチャンネルに届かない」ときに、Apps Scriptで ▷実行する
+ */
+function resendLastOrderNotice() {
+  var sheet = ordersSheet(), row = sheet ? sheet.getLastRow() : 0;
+  if (row < 2) { Logger.log("注文がまだありません。"); return; }
+  var v = sheet.getRange(row, 1, 1, CONFIG.HEADER.length).getValues()[0], rec = {};
+  CONFIG.HEADER.forEach(function (h, i) { rec[h] = i === 0 ? fmtCell(v[i]) : v[i]; });
+  var priority = isPriorityMenu(rec["希望メニュー"]), url = discordUrl(priority);
+  Logger.log("いちばん新しい注文：" + rec["受付番号"] + "（" + rec["受付日時"] + "）状態：" + rec["ステータス"] + " → 「" + (priority ? "優先依頼" : "通常依頼") + "」のチャンネルに送ります");
+  if (ticketEnabled()) Logger.log("※ 注文チケットの設定が入っています（チケットに送る設定のときは、依頼のチャンネルには届きません）");
+  if (!url) { Logger.log("★ ウェブフックのURLが入っていません。"); return; }
+  var res = UrlFetchApp.fetch(url + "?wait=true", { method: "post", contentType: "application/json",
+    payload: JSON.stringify({ embeds: [orderEmbed(rec, priority)] }), muteHttpExceptions: true });
+  var code = res.getResponseCode();
+  Logger.log(code >= 200 && code < 300 ? "✅ 届きました（Discordの返事 " + code + "）。依頼のチャンネルを見てください。"
+    : "★ 届きませんでした。Discordの返事 " + code + "：" + String(res.getContentText()).slice(0, 400));
+}
+
 /** 注文の通知・チケットの中身（代行アカウントの情報と支払い写真は、Discordには載せません。管理ページでだけ見られます）*/
 function orderEmbed(record, priority) {
   return {

@@ -2208,6 +2208,13 @@ test("注文の通知：依頼のチャンネルに送れなかったら、だ�
   const info = discordCalls(env).filter(c => c.url === "https://discord.test/info").map(c => c.body.content).join("\n");
   assert.ok(info.indexOf("送れませんでした") >= 0 && info.indexOf(o.receiptNo) >= 0 && info.indexOf("404") >= 0 && info.indexOf("testDiscord") >= 0, info);
   assert.ok(info.indexOf("pw1234") < 0 && info.indexOf("nf@x.com") < 0, "お知らせに、お客さんのアカウントを出した");
+  // 確認用の関数：もう一度送ってみて、Discordの返事をログに出す（アカウントは出さない）
+  env.run("resendLastOrderNotice")();
+  assert.ok(env.logs.join("\n").indexOf("届きませんでした。Discordの返事 404") >= 0 && env.logs.join("\n").indexOf(o.receiptNo) >= 0, env.logs.join("\n"));
+  env.discord.normalFail = 0; const n = discordCalls(env).filter(c => c.body && c.body.embeds).length;
+  env.run("resendLastOrderNotice")();
+  assert.strictEqual(discordCalls(env).filter(c => c.body && c.body.embeds).length, n + 1);
+  assert.ok(env.logs.join("\n").indexOf("✅ 届きました") >= 0 && env.logs.join("\n").indexOf("pw1234") < 0);
 });
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
