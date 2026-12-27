@@ -709,10 +709,11 @@ function adminList(key) {
   var sheet = ordersSheet(), out = [], last = sheet.getLastRow();
   if (last >= 2) {
     var v = sheet.getRange(2, 1, last - 1, LINE_COL).getValues();
+    var props = PropertiesService.getDocumentProperties().getProperties(); // ブロックされた人の印（blocked_◯◯）を見る
     for (var i = 0; i < v.length; i++) {
       out.push({ no: String(v[i][col("受付番号") - 1]), requester: String(v[i][col("依頼者") - 1]),
         status: normStatus(v[i][col("ステータス") - 1]), menu: String(v[i][col("希望メニュー") - 1]),
-        line: !!String(v[i][LINE_COL - 1]) });
+        line: !!String(v[i][LINE_COL - 1]), blocked: !!props["blocked_" + String(v[i][LINE_COL - 1])] });
     }
   }
   out.reverse();

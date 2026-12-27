@@ -2027,6 +2027,34 @@ test("フォームの送り直し：同じメール・同じメニューでパ�
   sub("re@x.com:fourthpass4"); assert.strictEqual(rows(), 5, "納品のあとの注文なのに、前の依頼にまとめた");
 });
 
+// ---------------- 5k7. 注文した人にブロックされたとき ----------------
+test("ブロックされた：まだ始めていない注文は保留に移して知らせる／進んでいる注文は知らせるだけ／注文のない人は知らせない／戻ってきたら印が消える", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff" })); env.run("setup")();
+  const U = "U" + "0".repeat(32), V = "U" + "c".repeat(32);
+  const handle = (u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  const ev = (type, u, id) => env.run("handleEvent")({ type, source: { type: "user", userId: u }, webhookEventId: id, replyToken: "r" });
+  const order = (c) => env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "ななこ", amount: 300, contact: c, note: "", image: IMG });
+  const a = order("blk1@x.com:pw1234"), b = order("blk2@x.com:pw1234");
+  handle(U, a.lineText); handle(U, b.lineText);
+  env.run("adminSetStatus")("adminpw", b.receiptNo, "代行中");
+  const st = (no) => env.run("adminList")("adminpw").list.find(o => o.no === no);
+  const staff = () => discordCalls(env).filter(c => c.url === "https://discord.test/staff").map(c => c.body.content).join("\n");
+  const p = lineCalls(env, "push").length;
+  ev("unfollow", U, "u1");
+  assert.strictEqual(st(a.receiptNo).status, "保留", "まだ始めていない注文が、保留に移っていない");
+  assert.strictEqual(st(b.receiptNo).status, "代行中", "進んでいる注文まで動かした");
+  assert.ok(st(a.receiptNo).blocked && st(b.receiptNo).blocked, "管理ページに、ブロックの印が出ない");
+  assert.ok(staff().indexOf("ブロックされました") >= 0 && staff().indexOf(a.receiptNo) >= 0 && staff().indexOf(b.receiptNo + "（代行中）") >= 0, staff());
+  assert.strictEqual(lineCalls(env, "push").length, p, "ブロックした人に、何か送ろうとした");
+  // 注文のない人のブロックは、知らせない
+  const n = discordCalls(env).length;
+  ev("unfollow", V, "u2");
+  assert.strictEqual(discordCalls(env).length, n, "注文のない人のブロックまで知らせた");
+  // ブロックを外して戻ってきたら、印が消える
+  ev("follow", U, "u3");
+  assert.ok(!st(a.receiptNo).blocked, "戻ってきたのに、ブロックの印が残っている");
+});
+
 // ---------------- 5k3. 保留：いったん横に置く ----------------
 test("保留：代行者ページから消えて、お客さんには何も届かない／「進捗」には確認中と答える／元に戻せる", () => {
   const env = makeEnv(BASE_PROPS); env.run("setup")();

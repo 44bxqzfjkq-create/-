@@ -1000,10 +1000,29 @@ function doPost(e) {
   return out;
 }
 
+/**
+ * お客さんに公式LINEをブロックされたとき（LINEから「unfollow」の知らせが来る）。
+ * ブロックされると、こちらからは何も送れない。注文が管理ページにずっと残らないように、
+ * まだ始めていない注文（未対応・再入力待ち）は「保留」に移す。代行中・納品済は、そのままにして知らせるだけ
+ */
+function handleBlocked(userId) {
+  PropertiesService.getDocumentProperties().setProperty("blocked_" + userId, String(Date.now()));
+  cancelStaffNotice(userId);
+  var sheet = ordersSheet(), orders = ordersOfUser(sheet, userId), moved = [], kept = [];
+  orders.forEach(function (o) {
+    if (o.status === "未対応" || o.status === "再入力待ち") { setOrderStatus(sheet, o.row, "保留", {}); moved.push(o.receiptNo); }
+    else if (o.status === "代行中" || o.status === "納品済") kept.push(o.receiptNo + "（" + o.status + "）");
+  });
+  if (!moved.length && !kept.length) return; // 注文のない人は、知らせない
+  notifyStaffChannel(staffHeader(getLineRecord(userId).name, moved[0] || "") + "\n🚫 このお客さんに、公式LINEをブロックされました（こちらからは、もう何も送れません）" +
+    (moved.length ? "\n⏸ まだ始めていない注文を「保留」に移しました：" + moved.join("、") : "") +
+    (kept.length ? "\n⚠️ 進んでいる注文があります：" + kept.join("、") + "\n　納品のお知らせは届きません。どうするか決めてください" : ""));
+}
+
 function handleEvent(ev) {
   BOT_STATE.replied = false;
   try {
-    if (!ev || (ev.type !== "message" && ev.type !== "follow") || !ev.source || ev.source.type !== "user" || !ev.source.userId) return;
+    if (!ev || (ev.type !== "message" && ev.type !== "follow" && ev.type !== "unfollow") || !ev.source || ev.source.type !== "user" || !ev.source.userId) return;
     var userId = ev.source.userId;
 
     // 同じ通知を2回処理しない
@@ -1014,8 +1033,11 @@ function handleEvent(ev) {
       cache.put(dedupeKey, "1", 600);
     }
 
+    // ブロックされたとき：進んでいない注文を「保留」に移して、あなたに知らせる
+    if (ev.type === "unfollow") { handleBlocked(userId); return; }
     // 友だち追加されたとき：まだ来た場所がわからない人にだけ「どこで知りましたか？」をボタンで聞く
     if (ev.type === "follow") {
+      PropertiesService.getDocumentProperties().deleteProperty("blocked_" + userId); // ブロックを外して戻ってきた
       if (isTestMode() && userId !== normalizeText(prop("TEST_USER_ID"))) return;
       askSourceOnFollow(userId, ev.replyToken);
       return;

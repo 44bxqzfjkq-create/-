@@ -190,7 +190,7 @@
       return '<div class="item' + (o.no === CUR ? " sel" : "") + '" data-no="' + esc(o.no) + '">' +
         '<div class="top"><span class="nm">' + esc(o.requester) + '</span><span class="badge s' + sidx(o.status) + '">' + esc(o.status) + '</span></div>' +
         '<div class="mn">' + esc(o.menu) + '</div>' +
-        '<div class="sub">' + esc(o.no) + (o.line ? '' : '<span class="nolink">LINE未連携</span>') + '</div></div>';
+        '<div class="sub">' + esc(o.no) + (o.line ? '' : '<span class="nolink">LINE未連携</span>') + (o.blocked ? '<span class="nolink">🚫 ブロックされています</span>' : '') + '</div></div>';
     }).join("") || '<div class="item hint">該当する依頼はありません</div>';
     Array.prototype.forEach.call($("list").querySelectorAll(".item[data-no]"), function(el){
       el.addEventListener("click", function(){ CUR = el.getAttribute("data-no"); JUMP = true; renderList(); loadDetail(); });
