@@ -729,7 +729,9 @@ function adminDetail(key, receiptNo) {
   for (var j = 0; j < CONFIG.HEADER.length; j++) rec[CONFIG.HEADER[j]] = (j === 0) ? fmtCell(v[j]) : String(v[j]);
   rec["ステータス"] = normStatus(rec["ステータス"]);
   var shop = isShopMenu(rec["希望メニュー"]), stock = shop ? shopStockOf(rec["受付番号"]) : null;
-  return { ok: true, record: rec, line: !!String(v[LINE_COL - 1]),
+  var uid = String(v[LINE_COL - 1]), lineName = "";
+  try { if (uid) lineName = getLineRecord(uid).name; } catch (e) {} // LINEのチャットでさがすための、お客さんのLINEの名前
+  return { ok: true, record: rec, line: !!uid, lineName: lineName,
     shop: shop, stock: stock ? stock.id + "（" + stock.state + "）" : (shop ? "なし（在庫に戻してあります）" : ""),
     fixUrl: rec["ステータス"] === "再入力待ち" ? fixUrl(sheet, row) : "" };
 }

@@ -2041,6 +2041,7 @@ test("保留：代行者ページから消えて、お客さんには何も届�
   assert.strictEqual(env.run("adminList")("adminpw").list[0].status, "保留");
   assert.strictEqual(env.run("workerList")("workerpw").list.length, 0, "保留なのに、代行者ページに出ている");
   assert.strictEqual(lineCalls(env, "push").length, p, "保留にしただけで、お客さんに何か送った");
+  assert.strictEqual(env.run("adminDetail")("adminpw", o.receiptNo).lineName, "花子", "管理ページに、お客さんのLINEの名前が出ない"); // 依頼者に書いた名前（ごろう）ではなく、本当のLINEの名前
   handle("進捗");
   assert.ok(msgText(lineCalls(env, "reply").pop().body.messages).indexOf("確認中") >= 0);
   env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");

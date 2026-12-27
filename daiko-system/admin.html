@@ -202,9 +202,9 @@
   /** 「メール:パスワード」を分けて、それぞれにコピーのボタンを付ける */
   function acct(a){
     var m = /^([^:：\s]+)[:：\s]+([\s\S]*)$/.exec(String(a || "")), mail = m ? m[1] : String(a || ""), pass = m ? m[2] : "";
-    function line(l, v){ return '<div class="cp"><div><b>' + l + '</b><span class="v">' + esc(v) + '</span></div><button class="copy" data-copy="' + esc(v) + '">コピー</button></div>'; }
-    return line("メールアドレス", mail) + (pass ? line("パスワード", pass) : "");
+    return copyLine("メールアドレス", mail) + (pass ? copyLine("パスワード", pass) : "");
   }
+  function copyLine(l, v){ return '<div class="cp"><div><b>' + l + '</b><span class="v">' + esc(v) + '</span></div><button class="copy" data-copy="' + esc(v) + '">コピー</button></div>'; }
   document.addEventListener("click", function(e){
     var b = e.target; if (!b || !b.getAttribute || b.getAttribute("data-copy") === null) return;
     var t = b.getAttribute("data-copy");
@@ -228,7 +228,8 @@
       var photo = d["支払い写真"] ? '<div><b>支払い写真</b>：<a href="' + esc(d["支払い写真"]) + '" target="_blank" rel="noopener">写真を開く</a></div>' : row("支払い写真", "なし");
       $("info").innerHTML = row("依頼者(LINE名)", d["依頼者"]) + row("受付日時", d["受付日時"]) + row("希望メニュー", d["希望メニュー"]) +
         row("金額", yen(d["金額"])) + (r.shop ? row("渡す在庫", r.stock) : acct(d["連絡先"])) + row("備考", d["備考"] || "なし") + photo +
-        row("LINE連携", r.line ? "済み" : "まだ（お客さんがLINEに受付番号を送るまで通知できません）") +
+        (r.line && r.lineName ? copyLine("LINEの名前（LINEのチャットでさがす用）", r.lineName)
+          : row("LINE連携", r.line ? "済み" : "まだ（お客さんがLINEに受付番号を送るまで通知できません）")) +
         (r.fixUrl ? '<div><b>入力し直し用リンク</b>（お客さんに送る用）：<br><input type="text" readonly value="' + esc(r.fixUrl) + '" style="width:100%;font-size:12px;padding:6px" onclick="this.select()"></div>' : '');
       CURSHOP = !!r.shop;
       // アカウント販売：支払いを確かめたら、すぐ渡す（代行中・再入力待ちは使わない）
