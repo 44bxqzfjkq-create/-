@@ -393,14 +393,17 @@ function lineReplyWithImage(replyToken, imageUrl, text) {
   return res.getResponseCode() === 200;
 }
 
-function linePush(userId, text) {
+/** buttons（[{label, text}]）を渡すと、押せるボタン付きで送る */
+function linePush(userId, text, buttons) {
   if (BOT_DRY_RUN) { Logger.log("   ボット(プッシュ)＞ " + text.replace(/\n/g, " / ")); return true; }
   var token = prop("LINE_TOKEN");
   if (!token || !userId) return false;
+  var message = { type: "text", text: clip(text, 4900) };
+  if (buttons && buttons.length) message.quickReply = { items: buttons.map(function (b) { return { type: "action", action: { type: "message", label: b.label, text: b.text } }; }) };
   var res = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/push", {
     method: "post", contentType: "application/json",
     headers: { Authorization: "Bearer " + token },
-    payload: JSON.stringify({ to: userId, messages: [{ type: "text", text: clip(text, 4900) }] }),
+    payload: JSON.stringify({ to: userId, messages: [message] }),
     muteHttpExceptions: true
   });
   var code = res.getResponseCode();
@@ -410,7 +413,7 @@ function linePush(userId, text) {
     code = UrlFetchApp.fetch("https://api.line.me/v2/bot/message/push", {
       method: "post", contentType: "application/json",
       headers: { Authorization: "Bearer " + oldToken },
-      payload: JSON.stringify({ to: userId, messages: [{ type: "text", text: clip(text, 4900) }] }),
+      payload: JSON.stringify({ to: userId, messages: [message] }),
       muteHttpExceptions: true
     }).getResponseCode();
   }
@@ -726,6 +729,8 @@ function handleTextMessage(userId, replyToken, rawText) {
   // 2. 受付番号とコード
   var link = extractLink(text);
   if (link.receiptNo) { handleLink(userId, replyToken, name, link); return; }
+  // 2b. 代行者に「📞 呼び出し」されているお客さんの「今OK」
+  if (handleCallReply(userId, replyToken, name, text, orders)) return;
   // 3. 進捗
   if (isProgressRequest(text)) { handleProgress(userId, replyToken, name, orders); return; }
   // 4. 決まった返事
@@ -1686,6 +1691,7 @@ function claimPage(token) {
 
 /** 5分ごと：時間が来た「担当者から連絡します」を送る */
 function sendDueStaffNotices() {
+  try { holdUnansweredCalls(); } catch (e) { Logger.log("呼び出しの確認に失敗: " + e); }
   try { releaseStaleStaffWaits(); } catch (e) { Logger.log("担当者待ちの自動解除に失敗: " + e); }
   try { pollTicketReplies(); } catch (e) { Logger.log("チケットの返事の確認に失敗: " + e); } // チケットに書いた返事をLINEへ（同じ5分ごとの係で動かす）
   var store = PropertiesService.getDocumentProperties(), all = store.getProperties(), now = Date.now(), sent = 0;
@@ -1720,6 +1726,65 @@ function releaseStaleStaffWaits() {
   }
   return n;
 }
+// ===================================================================
+// 📞 呼び出し：LINEのログインで確認番号が必要になり、間に合わなかったとき
+// ===================================================================
+// 確認番号は1分ほどで切れるので、お客さんが今LINEを見ているときに送り直したい。
+// 代行者ページの「📞 お客さんを呼ぶ」→ お客さんに「今OK」のボタン付きで届く → 押されたら代行者に知らせる
+// → 代行者がもう一度ログインして、新しい番号を送る。3時間返事がなければ、注文を「保留」に移す（「今OK」が来たら自動で戻す）
+var CALL = {
+  HOLD_HOURS: 3,
+  TEXT: "🔔 ログインに確認番号が\n必要です\n\n番号は1分ほどで\n使えなくなるので\n今LINEを見られる方は\n下の「今OK」を\n押してください🙏",
+  BUTTONS: [{ label: "✅ 今OK", text: "今OK" }],
+  READY_REPLY: "✅ ありがとうございます！\n\nこのあとすぐ\n確認番号を送ります\n\n📱 LINEを開いたまま\nお待ちください🙏"
+};
+function callState(receiptNo) {
+  try { return JSON.parse(PropertiesService.getDocumentProperties().getProperty("call_" + receiptNo) || "null"); } catch (e) { return null; }
+}
+function setCallState(receiptNo, st) {
+  var store = PropertiesService.getDocumentProperties();
+  if (st) store.setProperty("call_" + receiptNo, JSON.stringify(st)); else store.deleteProperty("call_" + receiptNo);
+}
+/** 呼び出しに答える言葉か（呼び出されている人にだけ使うので、ゆるく見る）*/
+function looksLikeReady(text) {
+  var t = normalizeText(text).toLowerCase();
+  return t.length <= 14 && !looksLikeProblemOrQuestion(t) && (/(ok|おk|おけ|おっけ|オッケー|大丈夫|います|見てます|見れます|準備)/.test(t) || looksLikeAck(text));
+}
+/** 呼び出されているお客さんが「今OK」と答えた → 代行者に知らせる（保留に移っていたら、代行中に戻す）。あてはまらなければ false */
+function handleCallReply(userId, replyToken, name, text, orders) {
+  var target = null;
+  for (var i = orders.length - 1; i >= 0 && !target; i--) {
+    var o = orders[i], st = (o.status === "代行中" || o.status === "保留") ? callState(o.receiptNo) : null;
+    if (st && !st.ready) target = o;
+  }
+  if (!target || !looksLikeReady(text)) return false;
+  var sheet = ordersSheet(), state = callState(target.receiptNo);
+  if (target.status === "保留") setOrderStatus(sheet, target.row, "代行中", {});
+  setCallState(target.receiptNo, { at: state.at, ready: Date.now() });
+  lineReply(replyToken, CALL.READY_REPLY);
+  addHistory(userId, text, "（確認番号の準備OKを受け取りました）");
+  upsertLineRecord(userId, name, {});
+  notifyStaffChannel(staffHeader(name, target.receiptNo) + "\n✅ お客さんが、今LINEを見て待っています。\nすぐにログインして、確認番号を送ってください（1分ほどで切れます）\n" + appUrl() + "?page=worker");
+  return true;
+}
+/** 5分ごと：呼び出してから3時間返事がない注文を「保留」に移す（放置にならないように）*/
+function holdUnansweredCalls() {
+  var all = PropertiesService.getDocumentProperties().getProperties(), sheet = ordersSheet(), n = 0;
+  Object.keys(all).forEach(function (k) {
+    if (k.indexOf("call_") !== 0) return;
+    var st = null, no = k.slice(5);
+    try { st = JSON.parse(all[k]); } catch (e) {}
+    if (!st || st.ready || st.held || Date.now() - st.at < CALL.HOLD_HOURS * 3600000) return;
+    var row = findOrderRow(sheet, no);
+    if (!row || normStatus(sheet.getRange(row, col("ステータス")).getValue()) !== "代行中") { setCallState(no, null); return; }
+    setOrderStatus(sheet, row, "保留", {});
+    setCallState(no, { at: st.at, ready: 0, held: true }); // 「今OK」が来たら戻せるように、印は残す
+    notifyStaffChannel(staffHeader(String(sheet.getRange(row, col("依頼者")).getValue()), no) + "\n📞 確認番号の呼び出しに、" + CALL.HOLD_HOURS + "時間返事がないので「保留」に移しました。お客さんが「今OK」と送ってきたら、自動で代行者ページに戻ります");
+    n++;
+  });
+  return n;
+}
+
 function ensureStaffNoticeTrigger() {
   var cache = CacheService.getScriptCache();
   if (cache.get("staffnotice_trigger")) return;

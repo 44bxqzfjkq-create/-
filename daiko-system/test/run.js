@@ -378,7 +378,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(env.run("adminSetStatus")("adminpw", order.receiptNo, "代行中").ok, true);
     const w = env.run("workerList")("workerpw");
     assert.strictEqual(w.list.length, 1);
-    assert.deepStrictEqual(Object.keys(w.list[0]).sort(), ["account", "fixed", "menu", "no", "note", "started"]);
+    assert.deepStrictEqual(Object.keys(w.list[0]).sort(), ["account", "call", "fixed", "menu", "no", "note", "started"]);
     assert.ok(JSON.stringify(w).indexOf("花子") < 0 && JSON.stringify(w).indexOf("/file/d/") < 0);
   });
   test("代行者が「代行を始める」→ お客さんに「終わるまでログインしないで」と届く（1回だけ）", () => {
@@ -2053,6 +2053,55 @@ test("ブロックされた：まだ始めていない注文は保留に移し�
   // ブロックを外して戻ってきたら、印が消える
   ev("follow", U, "u3");
   assert.ok(!st(a.receiptNo).blocked, "戻ってきたのに、ブロックの印が残っている");
+});
+
+// ---------------- 5k8. 📞 呼び出し：確認番号が間に合わなかったとき ----------------
+test("呼び出し：代行者が呼ぶ →「今OK」のボタン付きで届く → 押されたら代行者に知らせる／3時間返事がなければ保留 →「今OK」で戻る", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff" })); env.run("setup")();
+  const U = "U" + "a1".repeat(16);
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const last = () => msgText(lineCalls(env, "reply").pop().body.messages);
+  const staff = () => discordCalls(env).filter(c => c.url === "https://discord.test/staff").map(c => c.body.content).join("\n");
+  const w = (no) => env.run("workerList")("workerpw").list.find(o => o.no === no);
+  const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "はると", amount: 300, contact: "call@x.com:pw1234", note: "", image: IMG });
+  handle(o.lineText);
+  assert.strictEqual(env.run("workerCall")("workerpw", o.receiptNo).ok, false, "代行中でないのに呼べた");
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中"); env.run("workerStart")("workerpw", o.receiptNo);
+  assert.strictEqual(env.run("workerCall")("bad", o.receiptNo).ok, false);
+  // 呼ばれていないときの「OK」は、呼び出しの返事にしない
+  handle("今OK"); assert.ok(last().indexOf("確認番号を送ります") < 0, "呼んでいないのに、準備OKとして受け取った");
+  assert.strictEqual(w(o.receiptNo).call, "");
+  // 呼ぶ
+  const p = lineCalls(env, "push").length;
+  assert.strictEqual(env.run("workerCall")("workerpw", o.receiptNo).ok, true);
+  const m = lineCalls(env, "push")[p].body.messages[0];
+  assert.ok(m.text.indexOf("確認番号") >= 0 && m.quickReply.items[0].action.text === "今OK", JSON.stringify(m));
+  assert.strictEqual(w(o.receiptNo).call, "waiting");
+  // 質問は、返事として受け取らない
+  env.aiQueue.push({ text: JSON.stringify({ reply: "", need_staff: false, summary: "x" }) });
+  handle("確認番号って何ですか？"); assert.strictEqual(w(o.receiptNo).call, "waiting");
+  // お客さんが「今OK」
+  handle("今OK");
+  assert.ok(last().indexOf("確認番号を送ります") >= 0, last());
+  assert.strictEqual(w(o.receiptNo).call, "ready");
+  assert.ok(staff().indexOf("今LINEを見て待っています") >= 0 && staff().indexOf(o.receiptNo) >= 0, staff());
+  // 番号を送ると、呼び出しは役目を終える
+  assert.strictEqual(env.run("workerSendCode")("workerpw", o.receiptNo, "123456").ok, true);
+  assert.strictEqual(w(o.receiptNo).call, "");
+  // 3時間返事がない → 保留に移す →「今OK」で代行者ページに戻る
+  env.run("workerCall")("workerpw", o.receiptNo);
+  env.docStore["call_" + o.receiptNo] = JSON.stringify({ at: Date.now() - 3.1 * 3600000, ready: 0 });
+  env.run("sendDueStaffNotices")();
+  assert.strictEqual(env.run("adminList")("adminpw").list[0].status, "保留", "3時間返事がないのに、保留に移っていない");
+  assert.ok(!w(o.receiptNo), "保留なのに、代行者ページに残っている");
+  env.run("sendDueStaffNotices")();
+  assert.strictEqual(staff().split("「保留」に移しました").length - 1, 1, "同じ知らせを何回も送った");
+  handle("今OKです");
+  assert.strictEqual(env.run("adminList")("adminpw").list[0].status, "代行中", "「今OK」が来たのに、戻っていない");
+  assert.strictEqual(w(o.receiptNo).call, "ready");
+  // 納品したら、印は片付く
+  env.run("workerDeliver")("workerpw", o.receiptNo);
+  assert.ok(!env.docStore["call_" + o.receiptNo], "納品したのに、呼び出しの印が残っている");
 });
 
 // ---------------- 5k3. 保留：いったん横に置く ----------------

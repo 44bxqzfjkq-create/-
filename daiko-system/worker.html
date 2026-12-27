@@ -23,8 +23,11 @@
   .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
   .started{font-size:13px;color:#2b6cb0;font-weight:700;margin:6px 0;}
   .code{display:flex;gap:6px;margin-top:8px;}
-  .code input{flex:1;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:16px;}
-  .code button{background:#d99a00;}
+  .code input{flex:1;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:16px;}
+  .code button{background:#d99a00;flex:none;white-space:nowrap;} /* スマホでボタンがつぶれて縦書きにならないように */
+  button.call{background:#fff;color:#2b6cb0;border:1px solid #2b6cb0;width:100%;margin-top:8px;font-size:14px;padding:9px;}
+  .ready{background:#dcf5dc;border:1px solid #7cc47f;border-radius:8px;padding:10px;font-weight:800;margin:8px 0;}
+  .waiting{background:#fff8e6;border:1px solid #f0c36d;border-radius:8px;padding:10px;font-size:14px;margin:8px 0;}
   .cp{display:flex;align-items:center;gap:8px;margin:8px 0;} .cp>div{flex:1;min-width:0;word-break:break-all;} .cp b{display:block;font-size:12px;color:var(--sub);}
   .cp .v{font-size:16px;user-select:all;-webkit-user-select:all;} button.copy{flex:none;padding:9px 12px;font-size:14px;background:#2b6cb0;}
 </style>
@@ -41,7 +44,7 @@
   <div id="main" style="display:none">
     <div class="hint">
       ① 作業を始めるときに「代行を始める」を押す（お客さんに「終わるまでログインしないで」と届きます）<br>
-      ② LINEのログインで確認番号が出たら、番号を入れて「確認番号を送る」（お客さんのLINEに届きます）<br>
+      ② LINEのログインで確認番号が出たら、番号を入れて「確認番号を送る」（お客さんのLINEに届きます）<br>　 間に合わなかったら「📞 お客さんを呼ぶ」→ お客さんが「今OK」と答えたら、緑の表示が出るので、もう一度ログインして番号を送る<br>
       ③ 終わったら「納品完了」<br>
       メールアドレスやパスワードが違うときは「ログインできない」（お客さんに入力し直しのお願いが届き、入力されると一覧に戻ってきます）
     </div>
@@ -93,7 +96,10 @@
         '<div class="f"><b>備考</b>' + esc(o.note || "なし") + '</div>' +
         (o.started
           ? '<div class="started">▶ 代行中（お客さんに知らせ済み）</div>' +
-            '<div class="code"><input type="tel" inputmode="numeric" placeholder="確認番号（数字）" data-codein="' + esc(o.no) + '"><button data-code="' + esc(o.no) + '">確認番号を送る</button></div>'
+            (o.call === "ready" ? '<div class="ready">✅ お客さんが今LINEを見て待っています！すぐにログインして、確認番号を送ってください</div>'
+              : o.call === "waiting" ? '<div class="waiting">📞 お客さんを呼びました。「今OK」の返事を待っています（返事が来ると、ここに出ます）</div>' : '') +
+            '<div class="code"><input type="tel" inputmode="numeric" placeholder="確認番号（数字）" data-codein="' + esc(o.no) + '"><button data-code="' + esc(o.no) + '">確認番号を送る</button></div>' +
+            '<button class="call" data-call="' + esc(o.no) + '">📞 間に合わなかった → お客さんを呼ぶ</button>'
           : '<button class="start" data-start="' + esc(o.no) + '">▶ 代行を始める</button>') +
         '<div class="btns"><button data-no="' + esc(o.no) + '">納品完了</button><button class="ng" data-ng="' + esc(o.no) + '">ログインできない</button></div></div>';
     }).join("") || '<div class="card hint">いま代行する依頼はありません。</div>';
@@ -108,6 +114,9 @@
     });
     Array.prototype.forEach.call($("list").querySelectorAll("button[data-code]"), function(b){
       b.addEventListener("click", function(){ sendCode(b); });
+    });
+    Array.prototype.forEach.call($("list").querySelectorAll("button[data-call]"), function(b){
+      b.addEventListener("click", function(){ callCustomer(b); });
     });
   }
 
@@ -140,6 +149,16 @@
       if (r && r.ok) { input.value = ""; alert("お客さんに確認番号を送りました。"); }
       else { alert("送れませんでした：" + ((r && r.reason) || "")); }
     }).withFailureHandler(function(e){ btn.disabled = false; alert("エラー: " + (e && e.message ? e.message : e)); }).workerSendCode(KEY, no, code);
+  }
+
+  function callCustomer(btn){
+    var no = btn.getAttribute("data-call");
+    btn.disabled = true;
+    google.script.run.withSuccessHandler(function(r){
+      btn.disabled = false;
+      if (r && r.ok) { alert("お客さんを呼びました。「今OK」の返事が来ると、このページとDiscordに出ます。"); reload(); }
+      else { alert("呼べませんでした：" + ((r && r.reason) || "")); }
+    }).withFailureHandler(function(e){ btn.disabled = false; alert("エラー: " + (e && e.message ? e.message : e)); }).workerCall(KEY, no);
   }
 
   function loginFail(btn){

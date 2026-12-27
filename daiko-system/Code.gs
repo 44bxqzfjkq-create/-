@@ -571,6 +571,7 @@ function applyStatusEffects(sheet, row, status, opts) {
   if (status === "未対応" || status === "再入力待ち") {
     sheet.getRange(row, STARTED_COL).clearContent(); // 次に始めるとき、もう一度お客さんに知らせる
   }
+  if (status === "納品済" || status === "完了") setCallState(receiptNo, null); // 呼び出しの印を片付ける
   var shop = isShopMenu(sheet.getRange(row, col("希望メニュー")).getValue()); // アカウント販売の注文
   if (shop && status === "保留") shopRelease(receiptNo);
   if (shop && status === "納品済") {
@@ -920,7 +921,8 @@ function workerList(key) {
       if (normStatus(v[i][col("ステータス") - 1]) !== "代行中") continue;
       out.push({ no: String(v[i][col("受付番号") - 1]), menu: String(v[i][col("希望メニュー") - 1]),
         account: String(v[i][col("連絡先") - 1]), note: String(v[i][col("備考") - 1]),
-        fixed: (Number(v[i][FIX_COL - 1]) || 0) > 0, started: !!v[i][STARTED_COL - 1] });
+        fixed: (Number(v[i][FIX_COL - 1]) || 0) > 0, started: !!v[i][STARTED_COL - 1],
+        call: callLabel(String(v[i][col("受付番号") - 1])) });
     }
   }
   return { ok: true, list: out };
@@ -953,6 +955,25 @@ function workerStart(key, receiptNo) {
   return { ok: true, line: sent };
 }
 
+/** 代行者ページに出す、呼び出しの状態（"ready"＝お客さんが待っている／"waiting"＝返事待ち／""＝呼んでいない）*/
+function callLabel(receiptNo) {
+  var st = callState(receiptNo);
+  return !st ? "" : (st.ready ? "ready" : "waiting");
+}
+/** 代行者：確認番号が間に合わなかったので、お客さんを呼ぶ（「今OK」のボタン付きで届く）*/
+function workerCall(key, receiptNo) {
+  if (!isWorker(key)) return { ok: false };
+  var sheet = ordersSheet();
+  var row = findOrderRow(sheet, String(receiptNo || "").trim());
+  if (!row || normStatus(sheet.getRange(row, col("ステータス")).getValue()) !== "代行中") return { ok: false, reason: "代行中の依頼ではありません。" };
+  var userId = String(sheet.getRange(row, LINE_COL).getValue());
+  if (!userId) return { ok: false, reason: "お客さんがLINE未連携です。管理者に連絡してください。" };
+  if (!linePush(userId, CALL.TEXT, CALL.BUTTONS)) return { ok: false, reason: "LINEへの送信に失敗しました（" + pushFailReason(userId) + "）。" };
+  setCallState(String(receiptNo).trim(), { at: Date.now(), ready: 0 });
+  orderNotice(sheet, row, "📞 確認番号のために、お客さんを呼びました（「今OK」の返事を待っています）", false);
+  return { ok: true };
+}
+
 /** 代行者：LINEのログインで出た確認番号を、お客さんに送る */
 function workerSendCode(key, receiptNo, code) {
   if (!isWorker(key)) return { ok: false };
@@ -966,6 +987,7 @@ function workerSendCode(key, receiptNo, code) {
   var msg = "🔢 ログインの確認番号です\n\n　　" + code + "\n\nスマホのLINEに出ている\n確認の画面に、この番号を\n入力してください🙏\n\n⏱️ 数分で無効になるので\nお早めにお願いします";
   if (!linePush(userId, msg)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
   orderNotice(sheet, row, "🔢 ログインの確認番号を、お客さんに送りました", false);
+  setCallState(String(receiptNo).trim(), null); // 呼び出しは、ここで役目を終える（また間に合わなければ、もう一度呼べる）
   return { ok: true };
 }
 
