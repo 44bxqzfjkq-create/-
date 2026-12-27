@@ -2252,6 +2252,20 @@ test("AI：「考える量」の指定が受け付けられなかったら、指
   const calls = env.fetchLog.filter(c => c.url.indexOf("api.anthropic.com") >= 0);
   assert.ok(calls[0].body.output_config && !calls[1].body.output_config, "2回目も同じ指定で呼んだ");
 });
+test("AIが止まっているとき：鍵の期限切れ・クレジット切れは、Discordに知らせる（6時間に1回）／一時的な混雑は知らせない", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
+  const info = () => discordCalls(env).filter(c => c.url === "https://discord.test/info").map(c => c.body.content).join("\n");
+  const call = (q) => { env.aiQueue.push(q); try { env.run("callClaude")("s", "d", [{ role: "user", content: "x" }], 100); } catch (e) {} };
+  call({ error: 529, errorBody: '{"error":{"type":"overloaded_error"}}' });
+  assert.strictEqual(info(), "", "一時的な混雑まで知らせた");
+  call({ error: 401, errorBody: '{"error":{"type":"authentication_error","message":"invalid x-api-key"}}' });
+  assert.ok(info().indexOf("AIが止まっています") >= 0 && info().indexOf("CLAUDE_API_KEY") >= 0, info());
+  call({ error: 401, errorBody: "x" });
+  assert.strictEqual(info().split("AIが止まっています").length - 1, 1, "同じ知らせを何回も送った");
+  delete env.cacheStore["ai_down_warned"];
+  call({ error: 400, errorBody: '{"error":{"message":"Your credit balance is too low"}}' });
+  assert.ok(info().indexOf("クレジットの残りがありません") >= 0, info());
+});
 test("送り直し：保留の依頼にはまとめない（見えない場所に入って見落とすため、新しい依頼にする）", () => {
   const env = makeEnv(BASE_PROPS); env.run("setup")();
   const sub = (c) => env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "ほりゅう", amount: 300, contact: c, note: "", image: IMG });

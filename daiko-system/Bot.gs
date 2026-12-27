@@ -632,12 +632,30 @@ function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
     delete payload.output_config;
     res = post(); code = res.getResponseCode(); body = res.getContentText();
   }
-  if (code !== 200) throw new Error("Claude API エラー " + code + " " + clip(body, 120));
+  if (code !== 200) {
+    warnAiDown(code, body);
+    throw new Error("Claude API エラー " + code + " " + clip(body, 120));
+  }
   var data = JSON.parse(body);
   recordAiUsage(data.usage);
   if (data.stop_reason === "max_tokens") Logger.log("AIの返事が、上限（max_tokens）で切れました");
   return (data.content || []).filter(function (c) { return c.type === "text"; })
     .map(function (c) { return c.text; }).join("");
+}
+
+/**
+ * AIが止まっているとき（鍵の期限切れ・クレジット切れ）は、気づかないまま何日もたたないように、Discordの「お知らせ」に知らせる（6時間に1回まで）。
+ * 止まっている間は、ボタン以外の質問が全部「担当者行き」になる
+ */
+function warnAiDown(code, body) {
+  var why = (code === 401 || code === 403) ? "AIの鍵（CLAUDE_API_KEY）が使えません。期限が切れたか、消された可能性があります。\nClaude Console（platform.claude.com）の「APIキー」で新しい鍵を作り、スクリプト プロパティの CLAUDE_API_KEY に入れ直してください"
+    : /credit balance|billing/i.test(String(body)) ? "AIのクレジットの残りがありません。Claude Console（platform.claude.com）の「Billing」で確かめてください"
+    : "";
+  if (!why) return; // 一時的な混雑などは、知らせない
+  var cache = CacheService.getScriptCache();
+  if (cache.get("ai_down_warned")) return;
+  cache.put("ai_down_warned", "1", 21600);
+  notifyAdmin("🚨 AIが止まっています（エラー " + code + "）\n" + why + "\n\n直るまで、ボタン以外の質問は全部あなたに回ります。直したら、関数 checkAll で確かめられます");
 }
 
 // AIの使用量（毎日のまとめに「昨日○回・約○円／今月約○円」を出す）
