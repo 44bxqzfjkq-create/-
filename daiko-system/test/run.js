@@ -1416,9 +1416,33 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const env = mk();
     env.lineQuota.richmenus.push({ richMenuId: "manual", name: "手作り" });
     env.run("setupRichMenu")(); const r = env.run("setupRichMenu")();
-    assert.strictEqual(r.removed, 1);
+    assert.strictEqual(r.removed, 2); // ふつうのメニューと、注文後のメニュー
     assert.ok(env.lineQuota.richmenus.some(m => m.richMenuId === "manual"), "ほかの方法で作ったメニューを消した");
+    assert.strictEqual(env.lineQuota.richmenus.filter(m => m.name === "じょーじ注文後メニュー").length, 1);
     assert.strictEqual(env.lineQuota.richmenus.filter(m => m.name === "じょーじメニュー").length, 1);
+  });
+  test("注文後のメニュー：注文とLINEがつながったら切り替える → 完了したら、ふつうのメニューに戻す", () => {
+    const env = mk();
+    const U = "U" + "d1".repeat(16), link = () => env.fetchLog.filter(c => c.url.indexOf("/v2/bot/user/" + U + "/richmenu") >= 0).map(c => (c.method || "") + " " + c.url.split("/richmenu")[1]);
+    const o = env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "めにゅー", amount: 300, contact: "menu@x.com:pw1234", note: "", image: IMG });
+    env.run("handleTextMessage")(U, "rt", o.lineText);
+    assert.strictEqual(link().length, 0, "メニューを作っていないのに、切り替えようとした");
+    const r = env.run("setupRichMenu")();
+    const after = env.fetchLog.filter(c => /\/v2\/bot\/richmenu$/.test(c.url))[1].body;
+    assert.deepStrictEqual(after.areas.map(x => x.action.text), ["進捗", "確認番号をもう一回", "【このままメッセージどうぞ】"]);
+    assert.strictEqual(after.areas.reduce((t, x) => t + x.bounds.width * x.bounds.height, 0), 2500 * 843);
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
+    assert.strictEqual(link().pop(), "post /" + r.afterId, JSON.stringify(link()));
+    // ボタン「確認番号をもう一回」：代行中なら代行者に知らせる
+    env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", "確認番号をもう一回");
+    assert.ok(msgText(lineCalls(env, "reply").pop().body.messages).indexOf("もう一度、番号を送ります") >= 0);
+    env.run("workerDeliver")("workerpw", o.receiptNo);
+    assert.strictEqual(link().pop(), "post /" + r.afterId, "納品しただけで、メニューを戻した");
+    env.run("adminSetStatus")("adminpw", o.receiptNo, "完了");
+    assert.strictEqual(link().pop(), "delete ", JSON.stringify(link()));
+    // 終わったあとにボタンを押しても、担当者を呼ばない
+    const n = aiCalls(env).length; env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", "確認番号をもう一回");
+    assert.ok(msgText(lineCalls(env, "reply").pop().body.messages).indexOf("代行を始めるときに") >= 0); assert.strictEqual(aiCalls(env).length, n);
   });
   test("リッチメニュー：画像が読めない／アップロード失敗なら、作りかけを残さない", () => {
     const env = mk(); env.lineQuota.imageFail = 404;

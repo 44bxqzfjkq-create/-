@@ -631,6 +631,7 @@ function setOrderStatus(sheet, row, status, opts) {
 function applyStatusEffects(sheet, row, status, opts) {
   var receiptNo = String(sheet.getRange(row, col("受付番号")).getValue());
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
+  syncRichMenu(userId); // 注文が進んでいるあいだだけ、注文後のメニューにする（終わったら、ふつうのメニューに戻す）
 
   if (status === "未対応" || status === "再入力待ち") {
     sheet.getRange(row, STARTED_COL).clearContent(); // 次に始めるとき、もう一度お客さんに知らせる

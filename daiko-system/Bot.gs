@@ -945,6 +945,7 @@ function handleLink(userId, replyToken, name, link) {
     return;
   }
   lockRun(function () { sheet.getRange(row, LINE_COL).setValue(userId); });
+  syncRichMenu(userId); // 注文した人のメニューに切り替える
   var menu = String(sheet.getRange(row, col("希望メニュー")).getValue());
   upsertLineRecord(userId, name, { receiptNo: link.receiptNo, summary: clip("注文：" + menu, 120), status: "ボット対応" });
   try { orderNotice(sheet, row, "🔗 お客さんのLINEとつながりました（" + noMention(name) + "）", false); } catch (e) {}
@@ -1421,7 +1422,17 @@ var RICHMENU = {
     { label: "実績・口コミ", text: "実績" },
     { label: "よくある質問", text: "質問" },
     { label: "問い合わせ", text: "【このままメッセージどうぞ】" }
-  ]
+  ],
+  // 注文した人だけに出すメニュー（注文する・料金表などは出さない：押しまちがいで迷わないように）
+  AFTER: {
+    NAME: "じょーじ注文後メニュー",
+    IMAGE_URL: "https://raw.githubusercontent.com/44bxqzfjkq-create/-/claude/google-sheets-auto-send-0h702l/daiko-system/richmenu_after.jpg",
+    BUTTONS: [
+      { label: "進み具合", text: "進捗" },
+      { label: "確認番号をもう一回", text: "確認番号をもう一回" },
+      { label: "質問する", text: "【このままメッセージどうぞ】" }
+    ]
+  }
 };
 
 function richMenuBody() {
@@ -1437,28 +1448,64 @@ function richMenuBody() {
   };
 }
 
-function setupRichMenu() {
-  var fail = function (why) { Logger.log("★ メニューを作れませんでした：" + why); return { ok: false, reason: why }; };
-  if (!prop("LINE_TOKEN")) return fail("LINE_TOKEN がありません");
-  var img = UrlFetchApp.fetch(prop("RICH_MENU_IMAGE") || RICHMENU.IMAGE_URL, { muteHttpExceptions: true });
-  if (img.getResponseCode() !== 200) return fail("画像を読み込めません（" + img.getResponseCode() + "）");
-  var made = lineApi("/v2/bot/richmenu", "post", richMenuBody());
-  if (made.code !== 200 || !made.data.richMenuId) return fail("作成 " + made.code + " " + clip(made.text, 150));
+/** 注文した人だけに出すメニュー（横に3つ）*/
+function richMenuAfterBody() {
+  var xs = [0, 833, 1667], ws = [833, 834, 833];
+  return {
+    size: { width: 2500, height: 843 }, selected: true, name: RICHMENU.AFTER.NAME, chatBarText: "メニュー",
+    areas: RICHMENU.AFTER.BUTTONS.map(function (b, i) {
+      return { bounds: { x: xs[i], y: 0, width: ws[i], height: 843 }, action: { type: "message", label: b.label, text: b.text } };
+    })
+  };
+}
+
+/** メニューを1つ作って、画像を付ける。できたら { id }、だめなら { why }（作りかけは残さない）*/
+function makeRichMenu(body, imageUrl) {
+  var img = UrlFetchApp.fetch(imageUrl, { muteHttpExceptions: true });
+  if (img.getResponseCode() !== 200) return { why: "画像を読み込めません（" + img.getResponseCode() + "）" };
+  var made = lineApi("/v2/bot/richmenu", "post", body);
+  if (made.code !== 200 || !made.data.richMenuId) return { why: "作成 " + made.code + " " + clip(made.text, 150) };
   var id = made.data.richMenuId;
   var up = UrlFetchApp.fetch("https://api-data.line.me/v2/bot/richmenu/" + id + "/content", {
     method: "post", contentType: "image/jpeg", headers: { Authorization: "Bearer " + prop("LINE_TOKEN") },
     payload: img.getBlob().getBytes(), muteHttpExceptions: true
   });
-  if (up.getResponseCode() !== 200) { lineApi("/v2/bot/richmenu/" + id, "delete"); return fail("画像のアップロード " + up.getResponseCode() + " " + clip(up.getContentText(), 150)); }
+  if (up.getResponseCode() !== 200) { lineApi("/v2/bot/richmenu/" + id, "delete"); return { why: "画像のアップロード " + up.getResponseCode() + " " + clip(up.getContentText(), 150) }; }
+  return { id: id };
+}
+
+function setupRichMenu() {
+  var fail = function (why) { Logger.log("★ メニューを作れませんでした：" + why); return { ok: false, reason: why }; };
+  if (!prop("LINE_TOKEN")) return fail("LINE_TOKEN がありません");
+  var main = makeRichMenu(richMenuBody(), prop("RICH_MENU_IMAGE") || RICHMENU.IMAGE_URL);
+  if (!main.id) return fail(main.why);
+  var id = main.id;
   var def = lineApi("/v2/bot/user/all/richmenu/" + id, "post");
   if (def.code !== 200) { lineApi("/v2/bot/richmenu/" + id, "delete"); return fail("全員に表示 " + def.code + " " + clip(def.text, 150)); }
+  // 注文した人だけに出すメニュー（IDを覚えておいて、注文とLINEがつながったときに切り替える）
+  var after = makeRichMenu(richMenuAfterBody(), RICHMENU.AFTER.IMAGE_URL), store = PropertiesService.getScriptProperties();
+  if (after.id) store.setProperty("RICH_MENU_AFTER_ID", after.id);
+  else { store.deleteProperty("RICH_MENU_AFTER_ID"); Logger.log("★ 注文後のメニューは作れませんでした（ふつうのメニューだけ出ます）：" + after.why); }
   // 前にこの関数で作ったメニューは消す（ほかの方法で作ったメニューはさわらない）
+  // shortcut: 作り直すと、注文中の人は次に状態が変わるまでふつうのメニューに戻る。気になるなら、ここで注文中の人をつなぎ直す
   var removed = 0;
   ((lineApi("/v2/bot/richmenu/list").data || {}).richmenus || []).forEach(function (m) {
-    if (m.name === RICHMENU.NAME && m.richMenuId !== id && lineApi("/v2/bot/richmenu/" + m.richMenuId, "delete").code === 200) removed++;
+    if ((m.name === RICHMENU.NAME || m.name === RICHMENU.AFTER.NAME) && m.richMenuId !== id && m.richMenuId !== after.id && lineApi("/v2/bot/richmenu/" + m.richMenuId, "delete").code === 200) removed++;
   });
-  Logger.log("✅ メニューを作りました。LINEのトーク画面を一度閉じて開き直すと、下に出ます。" + (removed ? "（前のメニュー " + removed + "個を消しました）" : ""));
-  return { ok: true, id: id, removed: removed };
+  Logger.log("✅ メニューを作りました。LINEのトーク画面を一度閉じて開き直すと、下に出ます。" + (after.id ? "注文した人には、注文後のメニューが出ます。" : "") + (removed ? "（前のメニュー " + removed + "個を消しました）" : ""));
+  return { ok: true, id: id, afterId: after.id || "", removed: removed };
+}
+
+/** 注文が進んでいるあいだだけ「注文後のメニュー」にする。終わったら、ふつうのメニューに戻す（メッセージの通数は使わない）*/
+function syncRichMenu(userId) {
+  var id = prop("RICH_MENU_AFTER_ID");
+  if (!id || !userId) return;
+  try {
+    var open = ordersOfUser(ordersSheet(), userId).some(function (o) {
+      return ["未対応", "代行中", "再入力待ち", "納品済"].indexOf(o.status) >= 0 && !isShopMenu(o.menu);
+    });
+    lineApi("/v2/bot/user/" + userId + "/richmenu" + (open ? "/" + id : ""), open ? "post" : "delete");
+  } catch (e) { Logger.log("メニューの切り替えに失敗：" + e); }
 }
 
 // ===================================================================
@@ -1818,6 +1865,7 @@ var CALL = {
   TEXT: "🔔 ログインに確認番号が\n必要です\n\n番号は1分ほどで\n使えなくなるので\n今LINEを見られる方は\n下の「今OK」を\n押してください🙏",
   BUTTONS: [{ label: "✅ 今OK", text: "今OK" }],
   RETRY_REPLY: "🙏 大丈夫です！\nもう一度、番号を送ります\n\n📱 このあと、LINEアプリに\n「本人確認」の画面が出ます\nそこに、届いた番号を\n入力してください\n\n🔔 番号は、画面の上に出る\nLINEの通知でも読めます\n（通知をオンに！）\n\n⏳ 準備ができたら送るので\nLINEを見られるようにして\nお待ちください",
+  NOT_YET_REPLY: "⏳ 確認番号は\n代行を始めるときに\n送ります\n\n順番が来たら\nLINEでお知らせするので\nそのままお待ちください😊",
   READY_REPLY: "✅ ありがとうございます！\n\nこのあとすぐ\n確認番号を送ります\n\n📱 LINEを開いたまま\nお待ちください🙏"
 };
 function callState(receiptNo) {
@@ -1835,6 +1883,9 @@ function looksLikeReady(text) {
 /** 代行中のお客さんが、確認番号でつまずいた → 入力のしかたを返して、代行者に「もう一度」を知らせる。あてはまらなければ false */
 function handlePinTrouble(userId, replyToken, name, text, orders) {
   var target = orders.filter(function (o) { return o.status === "代行中" && !isShopMenu(o.menu); }).pop();
+  if (!target && normalizeText(text) === "確認番号をもう一回" && orders.length) { // メニューのボタンを、順番が来る前（や、終わったあと）に押した
+    lineReply(replyToken, CALL.NOT_YET_REPLY); upsertLineRecord(userId, name, {}); return true;
+  }
   if (!target || !looksLikePinTrouble(text)) return false;
   setCallState(target.receiptNo, { at: Date.now(), ready: Date.now() }); // 代行者ページに「お客さんが待っています」と出す
   lineReply(replyToken, CALL.RETRY_REPLY);
