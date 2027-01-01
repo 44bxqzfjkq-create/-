@@ -1430,7 +1430,8 @@ var RICHMENU = {
     BUTTONS: [
       { label: "進み具合", text: "進捗" },
       { label: "確認番号をもう一回", text: "確認番号をもう一回" },
-      { label: "質問する", text: "【このままメッセージどうぞ】" }
+      { label: "質問する", text: "【このままメッセージどうぞ】" },
+      { label: "追加で注文する", form: true } // もう一度・追加で頼みたい人のために、フォームへの入口は残す
     ]
   }
 };
@@ -1448,13 +1449,13 @@ function richMenuBody() {
   };
 }
 
-/** 注文した人だけに出すメニュー（横に3つ）*/
+/** 注文した人だけに出すメニュー（横に4つ）*/
 function richMenuAfterBody() {
-  var xs = [0, 833, 1667], ws = [833, 834, 833];
+  var xs = [0, 625, 1250, 1875], ws = [625, 625, 625, 625];
   return {
     size: { width: 2500, height: 843 }, selected: true, name: RICHMENU.AFTER.NAME, chatBarText: "メニュー",
     areas: RICHMENU.AFTER.BUTTONS.map(function (b, i) {
-      return { bounds: { x: xs[i], y: 0, width: ws[i], height: 843 }, action: { type: "message", label: b.label, text: b.text } };
+      return { bounds: { x: xs[i], y: 0, width: ws[i], height: 843 }, action: b.form ? { type: "uri", label: b.label, uri: appUrl() } : { type: "message", label: b.label, text: b.text } };
     })
   };
 }

@@ -1429,7 +1429,7 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     assert.strictEqual(link().length, 0, "メニューを作っていないのに、切り替えようとした");
     const r = env.run("setupRichMenu")();
     const after = env.fetchLog.filter(c => /\/v2\/bot\/richmenu$/.test(c.url))[1].body;
-    assert.deepStrictEqual(after.areas.map(x => x.action.text), ["進捗", "確認番号をもう一回", "【このままメッセージどうぞ】"]);
+    assert.deepStrictEqual(after.areas.map(x => x.action.text || x.action.uri), ["進捗", "確認番号をもう一回", "【このままメッセージどうぞ】", "https://script.test/exec"]);
     assert.strictEqual(after.areas.reduce((t, x) => t + x.bounds.width * x.bounds.height, 0), 2500 * 843);
     env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
     assert.strictEqual(link().pop(), "post /" + r.afterId, JSON.stringify(link()));

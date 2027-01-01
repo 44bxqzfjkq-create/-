@@ -4,25 +4,30 @@
 *{box-sizing:border-box;margin:0;padding:0}
 :root{--navy:#0b2350;--gold:#c9a14a;--line:#dfe4ed;--bg:#f3f5f9}
 body{width:2500px;height:843px;background:var(--bg);font-family:"Noto Sans JP",sans-serif;font-weight:800;
- display:grid;grid-template-columns:833px 834px 833px;grid-template-rows:843px}
-.cell{padding:44px 38px;display:flex}
+ display:grid;grid-template-columns:repeat(4,625px);grid-template-rows:843px}
+.cell{padding:44px 22px;display:flex}
 .card{flex:1;background:#fff;border:4px solid var(--line);border-radius:60px;box-shadow:0 14px 34px rgba(11,35,80,.07);
- display:flex;flex-direction:column;align-items:center;justify-content:center;gap:54px}
-.ic{height:330px;display:flex;align-items:center;justify-content:center}
+ display:flex;flex-direction:column;align-items:center;justify-content:center;gap:44px}
+.ic{height:290px;display:flex;align-items:center;justify-content:center}
 svg{stroke:var(--gold);fill:none;stroke-width:6.5;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
-.lb{font-size:118px;color:var(--navy);letter-spacing:2px;white-space:nowrap;line-height:1}
+.lb{font-size:104px;text-align:center;color:var(--navy);letter-spacing:2px;white-space:nowrap;line-height:1}
 .main .card{background:var(--navy);border-color:var(--navy);box-shadow:0 18px 40px rgba(11,35,80,.28)}
 .main .lb{color:#fff}
 .dot{margin:0 -22px}
 .num{fill:var(--gold);stroke:none;font-family:"Noto Sans JP";font-weight:800;font-size:28px}
+.sub{font-size:62px;margin-top:24px;color:var(--gold);letter-spacing:0}
+.pale .card{border-color:var(--gold);border-width:5px}
 </style></head><body>
 <div class="cell main"><div class="card"><div class="ic">
- <svg width="330" height="330" viewBox="0 0 100 100"><rect x="18" y="14" width="64" height="76" rx="8"/><path d="M38 8h24v12H38z"/><path d="M30 40l6 6 10-11M54 42h18M30 62l6 6 10-11M54 64h18"/></svg>
-</div><div class="lb">進み具合</div></div></div>
+ <svg width="290" height="290" viewBox="0 0 100 100"><rect x="18" y="14" width="64" height="76" rx="8"/><path d="M38 8h24v12H38z"/><path d="M30 40l6 6 10-11M54 42h18M30 62l6 6 10-11M54 64h18"/></svg>
+</div><div class="lb">進み具合<div class="sub">今どうなってる？</div></div></div></div>
 <div class="cell"><div class="card"><div class="ic">
- <svg width="330" height="330" viewBox="0 0 100 100"><rect x="26" y="8" width="48" height="84" rx="9"/><path d="M44 82h12"/><path d="M38 36h24M38 50h24"/><path d="M86 38a20 20 0 0 1 0 24M92 30a30 30 0 0 1 0 40" style="stroke-width:5"/></svg>
-</div><div class="lb">確認番号<div style="font-size:74px;margin-top:26px;text-align:center;color:#c9a14a">もう一回 送って</div></div></div></div>
+ <svg width="290" height="290" viewBox="0 0 100 100"><rect x="26" y="8" width="48" height="84" rx="9"/><path d="M44 82h12"/><path d="M38 36h24M38 50h24"/><path d="M86 38a20 20 0 0 1 0 24M92 30a30 30 0 0 1 0 40" style="stroke-width:5"/></svg>
+</div><div class="lb">確認番号<div class="sub">もう一回 送って</div></div></div></div>
 <div class="cell"><div class="card"><div class="ic">
- <svg width="330" height="330" viewBox="0 0 100 100"><path d="M14 18h72a6 6 0 0 1 6 6v42a6 6 0 0 1-6 6H44L26 88V72H14a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z"/><path d="M26 38h48M26 52h30"/></svg>
-</div><div class="lb">質問する</div></div></div>
+ <svg width="290" height="290" viewBox="0 0 100 100"><path d="M14 18h72a6 6 0 0 1 6 6v42a6 6 0 0 1-6 6H44L26 88V72H14a6 6 0 0 1-6-6V24a6 6 0 0 1 6-6z"/><path d="M26 38h48M26 52h30"/></svg>
+</div><div class="lb">質問する<div class="sub">困ったときは</div></div></div></div>
+<div class="cell pale"><div class="card"><div class="ic">
+ <svg width="290" height="290" viewBox="0 0 100 100"><rect x="14" y="16" width="56" height="72" rx="8"/><path d="M27 9v13M42 9v13M57 9v13"/><path d="M26 42h32M26 56h32"/><path d="M82 52v30M67 67h30" style="stroke-width:8"/></svg>
+</div><div class="lb">注文する<div class="sub">追加・もう一度</div></div></div></div>
 </body></html>
