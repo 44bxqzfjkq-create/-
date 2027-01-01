@@ -1402,12 +1402,20 @@ const discordCalls = (env) => env.fetchLog.filter(c => c.url.indexOf("discord.te
     const a = create.body.areas;
     assert.strictEqual(a.length, 6);
     assert.deepStrictEqual(a[0].action, { type: "uri", label: "注文する", uri: "https://script.test/exec" });
-    assert.deepStrictEqual(a.slice(1).map(x => x.action.text), ["料金", "流れ", "実績", "質問", "【このままメッセージどうぞ】"]);
+    assert.deepStrictEqual(a.slice(1).map(x => x.action.text || x.action.uri), ["料金", "流れ", "実績", "https://script.test/exec?page=faq", "【このままメッセージどうぞ】"]);
     // ボタンの場所がすき間なく画面を埋める
     let area = 0; a.forEach(x => { area += x.bounds.width * x.bounds.height; assert.ok(x.bounds.x + x.bounds.width <= 2500 && x.bounds.y + x.bounds.height <= 1686); });
     assert.strictEqual(area, 2500 * 1686);
     const fixed = env.run("FIXED_REPLIES");
-    a.slice(1).forEach(x => assert.ok(fixed[x.action.text] && fixed[x.action.text].indexOf("【未設定】") < 0, "ボタンの言葉に返事がない: " + x.action.text));
+    a.slice(1).filter(x => x.action.text).forEach(x => assert.ok(fixed[x.action.text] && fixed[x.action.text].indexOf("【未設定】") < 0, "ボタンの言葉に返事がない: " + x.action.text));
+    // 「よくある質問」は、ページで見せる。トークで「質問」と送った人には、短い文とリンク
+    const out = { setTitle: () => out, addMetaTag: () => out, setXFrameOptionsMode: () => out };
+    env.run("HtmlService").createHtmlOutput = (h) => { out.html = h; return out; };
+    env.run("HtmlService").XFrameOptionsMode = { ALLOWALL: "ALLOWALL" };
+    env.run("doGet")({ parameter: { page: "faq" } });
+    assert.ok(out.html.indexOf("<summary>コインは何枚でも同じ値段？</summary>") >= 0 && out.html.indexOf("確認番号（PIN）") >= 0 && (out.html.match(/<details>/g) || []).length >= 15, "よくある質問のページに中身がない");
+    const q = env.run("matchFixedReply")("質問");
+    assert.ok(q.indexOf("https://script.test/exec?page=faq") >= 0 && q.split("\n").length <= 8, q);
     const up = env.fetchLog.find(c => /api-data\.line\.me\/v2\/bot\/richmenu\/rm-1\/content$/.test(c.url));
     assert.ok(up, "画像を送っていない");
     assert.ok(env.fetchLog.some(c => /\/user\/all\/richmenu\/rm-1$/.test(c.url)), "全員に表示していない");

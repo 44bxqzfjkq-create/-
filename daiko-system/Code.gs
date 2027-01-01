@@ -137,6 +137,7 @@ function doGet(e) {
       .addMetaTag("viewport", "width=device-width, initial-scale=1")
       .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
   }
+  if (page === "faq") return faqPage(); // お客さん：よくある質問
   if (page === "claim") return claimPage(e.parameter.t); // Discordの「💬 今から対応する」
   if (page === "item") return itemPage(e.parameter.no, e.parameter.t); // アカウント販売：受け取りページ
   if (page === "fix") { // お客さん：アカウントの入力し直し
@@ -158,6 +159,29 @@ function doGet(e) {
   return t.evaluate()
     .setTitle(CONFIG.APP_TITLE)
     .addMetaTag("viewport", "width=device-width, initial-scale=1")
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/** よくある質問のページ（FixedReplies.gs の FAQ_LIST から作る。質問を押すと、答えが開く）*/
+function faqPage() {
+  var esc = function (s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); };
+  var body = (typeof FAQ_LIST === "undefined" ? [] : FAQ_LIST).map(function (g) {
+    return "<h2>" + esc(g.title) + "</h2>" + g.items.map(function (f) {
+      return "<details><summary>" + esc(f.q) + "</summary><p>" + esc(f.a).replace(/\n/g, "<br>") + "</p></details>";
+    }).join("");
+  }).join("");
+  var html = '<!doctype html><html><head><meta charset="utf-8"><style>' +
+    '*{box-sizing:border-box}body{margin:0;padding:20px 14px 40px;background:#f3f5f9;color:#1f2733;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7}' +
+    'main{max-width:560px;margin:0 auto}h1{font-size:22px;color:#0b2350;margin:4px 4px 2px}.lead{font-size:14px;color:#5b6677;margin:0 4px 6px}' +
+    'h2{font-size:16px;color:#0b2350;margin:22px 4px 8px;padding-left:10px;border-left:5px solid #c9a14a}' +
+    'details{background:#fff;border:1px solid #dfe4ed;border-radius:12px;margin:8px 0;overflow:hidden}' +
+    'summary{list-style:none;cursor:pointer;padding:14px 44px 14px 16px;font-weight:700;font-size:16px;position:relative}summary::-webkit-details-marker{display:none}' +
+    'summary::before{content:"Q. ";color:#c9a14a}summary::after{content:"＋";position:absolute;right:16px;top:12px;font-size:20px;color:#0b2350}details[open] summary::after{content:"－"}' +
+    'details[open] summary{background:#f7f9fc}p{margin:0;padding:12px 16px 16px;font-size:15px;border-top:1px solid #eef1f6}' +
+    '.end{margin-top:26px;padding:16px;background:#0b2350;color:#fff;border-radius:12px;font-size:15px;text-align:center}' +
+    '</style></head><body><main><h1>❓ よくある質問</h1><div class="lead">質問を押すと、答えが開きます。</div>' + body +
+    '<div class="end">💬 見つからないときは<br>この画面を閉じて、LINEのトークで<br>そのまま質問を送ってください</div></main></body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle("よくある質問").addMetaTag("viewport", "width=device-width, initial-scale=1")
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 

@@ -313,7 +313,7 @@ function matchFixedReply(text) {
     if (normalizeText(k).toLowerCase() !== key) continue;
     var body = FIXED_REPLIES[k];
     if (!body || String(body).indexOf("【未設定】") >= 0) return null; // 未入力の返事は送らない
-    return String(body).replace(/\{\{料金表\}\}/g, buildPriceListForLine()).replace(/\{\{実績\}\}/g, buildAchievements());
+    return String(body).replace(/\{\{料金表\}\}/g, buildPriceListForLine()).replace(/\{\{実績\}\}/g, buildAchievements()).replace(/\{\{よくある質問\}\}/g, appUrl() + "?page=faq");
   }
   return null;
 }
@@ -1420,7 +1420,7 @@ var RICHMENU = {
     { label: "料金表", text: "料金" },
     { label: "注文の流れ", text: "流れ" },
     { label: "実績・口コミ", text: "実績" },
-    { label: "よくある質問", text: "質問" },
+    { label: "よくある質問", page: "faq" }, // 押すと、よくある質問のページが開く（トークに長い文を出さない）
     { label: "問い合わせ", text: "【このままメッセージどうぞ】" }
   ],
   // 注文した人だけに出すメニュー（注文する・料金表などは出さない：押しまちがいで迷わないように）
@@ -1443,7 +1443,7 @@ function richMenuBody() {
     areas: RICHMENU.BUTTONS.map(function (b, i) {
       return {
         bounds: { x: xs[i % 3], y: i < 3 ? 0 : 843, width: ws[i % 3], height: 843 },
-        action: b.form ? { type: "uri", label: b.label, uri: appUrl() } : { type: "message", label: b.label, text: b.text }
+        action: b.form || b.page ? { type: "uri", label: b.label, uri: appUrl() + (b.page ? "?page=" + b.page : "") } : { type: "message", label: b.label, text: b.text }
       };
     })
   };
