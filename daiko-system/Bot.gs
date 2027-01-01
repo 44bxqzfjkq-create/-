@@ -40,6 +40,7 @@ var BOT = {
     { label: "❓ よくある質問", text: "質問" }, { label: "⭐ 実績・口コミ", text: "実績" }, { label: "⚠️ 注意事項", text: "注意事項" }
   ],
   ORDER_REPLY: "📝 ご注文はこちらから👇\n",
+  SAFE_WORDS: ["katou331"], // お店のPayPayのID（フォームに出ている）。お客さんが書いても、パスワード扱いにしない
   SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
   LINE_WIDTH: 14,           // スマホの吹き出し1行に収める幅（全角で14文字ぶん）
@@ -217,6 +218,8 @@ function strongToken(tok) {
   return /\d/.test(tok) || tok.length >= 8 || /[^A-Za-z0-9?!.,]/.test(tok);
 }
 
+// 英字と数字がまざっていても、パスワードではないもの：連携コード（6けた）、「iPhone15」「PayPay300」「300en」のような言葉
+var CRED_SAFE = /^(?:[0-9a-f]{6}|(?:paypay|line|iphone|ipad|android|ios|galaxy|pixel|xperia|aquos|ban|max|lv|level|id|pin)\d+|\d+(?:en|yen|oku|man|ko|tai|kai|lv))$/i;
 /** IDやパスワードらしき文字か（疑わしいものは、止める側に倒しています）*/
 function looksLikeCredentials(text) {
   var t = normalizeText(text);
@@ -231,6 +234,14 @@ function looksLikeCredentials(text) {
     for (var i = 0; i < toks.length; i++) { if (strongToken(toks[i])) return true; }
   }
   if (/(?:^|[\s,、])(?:id|ユーザーid|ユーザid|アカウント|アカ|メール(?:アドレス)?|mail|e-?mail|ログイン(?:id)?)\s*[:=]\s*[!-~]{3,}/i.test(t)) return true;
+  // 日本語の文にまぎれた、英字と数字がまざった6文字以上のかたまり（「Abc12345です」「12345678@abcでお願いします」など）
+  if (!/https?:/i.test(t) && !extractLink(t).receiptNo) {
+    var mixed = t.match(/[A-Za-z0-9@._!#$%&*+\-]{6,}/g) || [];
+    for (var k = 0; k < mixed.length; k++) {
+      var w = mixed[k].replace(/[!.]+$/, ""); // 文の終わりの「!」「.」は、かたまりに入れない
+      if (/[A-Za-z]/.test(w) && /\d/.test(w) && !CRED_SAFE.test(w) && BOT.SAFE_WORDS.indexOf(w.toLowerCase()) < 0) return true;
+    }
+  }
   // 日本語がなく英数字だけのメッセージ（「abc12345」「0901234567 abcd1234」など）
   if (/^[!-~ ]{8,}$/.test(t) && !/T-\d{8}-\d{3}/.test(t) && !/https?:/i.test(t)) {
     var words = t.split(" ");
@@ -274,7 +285,19 @@ function extractLink(text) {
 
 function isProgressRequest(text) {
   var t = normalizeText(text);
-  return /^(進捗|状況|ステータス)$/.test(t) || /進捗|進み具合|進行状況|どうなってる|状況(を)?(教えて|確認)/.test(t);
+  return /^(進捗|状況|ステータス|進歩|しんちょく|しんぽ)$/.test(t) || /進捗|進み具合|進行状況|どうなってる|状況(を)?(教えて|確認)/.test(t);
+}
+/** 注文ずみの人の「まだですか」「あとどれくらい」「何番目」「早くして」→ 進捗と同じ返事をする（担当者を待たせない）*/
+function isWaitQuestion(text) {
+  var t = normalizeText(text);
+  return t.length <= 30 && !/(返金|キャンセル|詐欺|届いて|反映|増えて|入って|連絡)/.test(t) &&
+    /(まだ(です|でしょう|かな|なん|\?|$)|いつ(頃|ごろ|くらい|ぐらい|から|に|まで)?.{0,4}(でき|出来|終わ|おわ|始|はじ|開始|やって)|(あと|後)(どれ|どの|どん|何)|(どれ|どの|どん)(くらい|ぐらい)|何番目|何時|今日中|早く|はやく|待ってます|まってます)/.test(t);
+}
+/** 代行中の人の「確認番号をもう一回」「画面を閉じてしまった」「どこに入力？」*/
+function looksLikePinTrouble(text) {
+  var t = normalizeText(text).toLowerCase();
+  if (t.length > 120 || /(注文|依頼|買|返金|キャンセル)/.test(t)) return false;
+  return /(もう|あと)(一|1)(回|度)|再送|送り直|閉じ|消え|スキップ|打てま|打てな|入力(画面|する場面|するところ|する場所|でき)|どこ(で|に)(入力|打)|どうやって(入力|打)|(pin|ピン|確認番号|本人確認|認証).{0,14}(出な|出ま|来な|来ま|きま|わから|分から|でき|出来|どう|どこ|送っ)/.test(t);
 }
 
 /** 決まった言葉なら、決まった返事を返す（なければ null）*/
@@ -301,14 +324,14 @@ function matchFixedReply(text) {
  */
 function intentKey(text) {
   var t = normalizeText(text).toLowerCase();
-  if (!t || t.length > 12) return "";
-  if (/(払|送っ|送り|振込|振り込|入金|済|違|ちが|おかしい|高い|高く|安く|まけ|返金|キャンセル)/.test(t)) return "";
+  if (!t || t.length > 16) return "";
+  if (/(払|送っ|送り|振込|振り込|入金|済|違|ちが|おかしい|高い|高く|安く|まけ|返金|キャンセル|連絡|たら|垢|アカウント|プロスピ|イーフ|ポケポケ|レジェンズ|ぷにぷに)/.test(t)) return "";
   if (/(料金|値段|ねだん|価格|金額|いくら|何円)/.test(t)) return "料金";
   if (/(流れ|注文方法|頼み方|たのみ方|やり方|買い方|手順)/.test(t)) return "流れ";
   if (/(実績|口コミ|くちこみ|評判|レビュー)/.test(t)) return "実績";
   if (/(よくある質問|faq)/.test(t)) return "質問";
   if (/(注意事項|注意点|二要素|2要素|二段階|2段階)/.test(t)) return "注意事項";
-  if (/(注文したい|注文する|注文します|注文お願い|頼みたい|依頼したい|買いたい|^注文$|^依頼$)/.test(t)) return "注文";
+  if (/(注文したい|注文する|注文します|注文お願い|頼みたい|依頼したい|買いたい|^注文$|^依頼$|^ご注文$|やりたい|(代行|コイン|億|おく).{0,8}(お願い|おねがい|してほしい|して欲しい|したい|できますか|いいですか|いけますか)|^コイン[0-9.]*億?$)/.test(t)) return "注文";
   if (/(メニュー|めにゅー)/.test(t)) return "メニュー";
   return "";
 }
@@ -333,7 +356,7 @@ function parseAiJson(raw) {
   try {
     var o = JSON.parse(s.substring(a, b + 1));
     if (typeof o.reply !== "string") return null;
-    if (!o.reply.trim() && o.need_staff !== false) return null; // 空の返事は「相づちなので返事なし」のときだけ
+    if (!o.reply.trim() && o.need_staff !== false && o.need_staff !== true) return null; // 空の返事は「相づちなので返事なし」か「担当者へ」のときだけ
     return {
       reply: o.reply.trim(),
       needStaff: o.need_staff === true,
@@ -618,6 +641,7 @@ function buildSystemDynamic(rec, orders) {
   return "【このお客さんの情報】\nこれまでの要約：" + (rec.summary || "（まだありません）") + "\n注文の状況：" + st;
 }
 
+var AI_LAST_STOP = ""; // 直前のAIの返事が、どう終わったか（担当者行きログに理由を出すため）
 function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
   var key = prop("CLAUDE_API_KEY");
   if (!key) throw new Error("CLAUDE_API_KEY が未設定です");
@@ -653,6 +677,13 @@ function callClaude(systemStatic, systemDynamic, messages, maxTokens) {
   }
   var data = JSON.parse(body);
   recordAiUsage(data.usage);
+  if (data.stop_reason === "max_tokens" && payload.output_config && payload.output_config.effort !== "low") {
+    // 考えているうちに上限で切れた（答えが書かれていない）→ 考える量を減らして、もう1回だけ呼ぶ
+    payload.output_config = { effort: "low" };
+    res = post();
+    if (res.getResponseCode() === 200) { data = JSON.parse(res.getContentText()); recordAiUsage(data.usage); }
+  }
+  AI_LAST_STOP = String(data.stop_reason || "");
   if (data.stop_reason === "max_tokens") Logger.log("AIの返事が、上限（max_tokens）で切れました");
   return (data.content || []).filter(function (c) { return c.type === "text"; })
     .map(function (c) { return c.text; }).join("");
@@ -773,12 +804,17 @@ function handleTextMessage(userId, replyToken, rawText) {
   if (link.receiptNo) { handleLink(userId, replyToken, name, link); return; }
   // 2b. 代行者に「📞 呼び出し」されているお客さんの「今OK」
   if (handleCallReply(userId, replyToken, name, text, orders)) return;
-  // 3. 進捗
-  if (isProgressRequest(text)) { handleProgress(userId, replyToken, name, orders); return; }
+  // 2c. 代行中のお客さんの「確認番号をもう一回」「画面を閉じてしまった」「どこに入力？」→ 入力のしかたを返して、代行者に知らせる
+  if (handlePinTrouble(userId, replyToken, name, text, orders)) return;
+  // 3. 進捗（注文ずみの人の「まだですか」「あとどれくらい」も、同じ返事）
+  var active = orders.filter(function (o) { return ["未対応", "代行中", "再入力待ち", "保留"].indexOf(o.status) >= 0; });
+  if (isProgressRequest(text) || (active.length && isWaitQuestion(text))) { handleProgress(userId, replyToken, name, orders); return; }
   // 4. 決まった返事
   //    「料金表ください」「値段は？」のような短い言い回しも、同じ返事にする（メニューのボタンを見つけられない人のため）
   var fixed = matchFixedReply(text), ftext = text, intent = "";
   if (!fixed) { intent = intentKey(text); if (intent) { fixed = matchFixedReply(intent); ftext = intent; } }
+  // 注文ずみの人の「2億でお願いします」は、新しい注文ではなく枚数の連絡 → フォームを案内せず、担当者へ
+  if (intent === "注文" && active.length && /(億|おく|万)/.test(text)) intent = "";
   if (fixed) {
     var img = replyImageFor(ftext, userId);
     if (img) lineReplyWithImage(replyToken, img.url, img.short); else lineReply(replyToken, fixed);
@@ -946,7 +982,7 @@ function answerWithAi(userId, replyToken, name, text, rec, orders, delivered) {
   var ai = null, err = "";
   try {
     ai = parseAiJson(callClaude(buildSystemStatic(), buildSystemDynamic(rec, orders), messages));
-    if (!ai) err = "AIの返事を読み取れませんでした";
+    if (!ai) err = AI_LAST_STOP === "max_tokens" ? "AIの返事が、途中で切れました（上限）" : "AIの返事を読み取れませんでした（形がちがう）";
   } catch (e) { err = String(e && e.message ? e.message : e); }
 
   if (!ai) { // AIが使えないときは、すぐには返事をせず担当者に回す（15分あなたが来なければ「担当者から連絡します」を自動で送る）
@@ -1781,6 +1817,7 @@ var CALL = {
   HOLD_HOURS: 3,
   TEXT: "🔔 ログインに確認番号が\n必要です\n\n番号は1分ほどで\n使えなくなるので\n今LINEを見られる方は\n下の「今OK」を\n押してください🙏",
   BUTTONS: [{ label: "✅ 今OK", text: "今OK" }],
+  RETRY_REPLY: "🙏 大丈夫です！\nもう一度、番号を送ります\n\n📱 このあと、LINEアプリに\n「本人確認」の画面が出ます\nそこに、届いた番号を\n入力してください\n\n🔔 番号は、画面の上に出る\nLINEの通知でも読めます\n（通知をオンに！）\n\n⏳ 準備ができたら送るので\nLINEを見られるようにして\nお待ちください",
   READY_REPLY: "✅ ありがとうございます！\n\nこのあとすぐ\n確認番号を送ります\n\n📱 LINEを開いたまま\nお待ちください🙏"
 };
 function callState(receiptNo) {
@@ -1794,6 +1831,17 @@ function setCallState(receiptNo, st) {
 function looksLikeReady(text) {
   var t = normalizeText(text).toLowerCase();
   return t.length <= 14 && !looksLikeProblemOrQuestion(t) && (/(ok|おk|おけ|おっけ|オッケー|大丈夫|います|見てます|見れます|準備)/.test(t) || looksLikeAck(text));
+}
+/** 代行中のお客さんが、確認番号でつまずいた → 入力のしかたを返して、代行者に「もう一度」を知らせる。あてはまらなければ false */
+function handlePinTrouble(userId, replyToken, name, text, orders) {
+  var target = orders.filter(function (o) { return o.status === "代行中" && !isShopMenu(o.menu); }).pop();
+  if (!target || !looksLikePinTrouble(text)) return false;
+  setCallState(target.receiptNo, { at: Date.now(), ready: Date.now() }); // 代行者ページに「お客さんが待っています」と出す
+  lineReply(replyToken, CALL.RETRY_REPLY);
+  addHistory(userId, text, "（確認番号のやり直しを受け付けました）");
+  upsertLineRecord(userId, name, {});
+  notifyStaffChannel(staffHeader(name, target.receiptNo) + "\n🔁 お客さんが、確認番号でつまずいています（画面を閉じた・入力できなかった など）。\n今LINEを見ています。もう一度ログインして、番号を送ってください\n" + appUrl() + "?page=worker");
+  return true;
 }
 /** 呼び出されているお客さんが「今OK」と答えた → 代行者に知らせる（保留に移っていたら、代行中に戻す）。あてはまらなければ false */
 function handleCallReply(userId, replyToken, name, text, orders) {

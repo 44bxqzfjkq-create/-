@@ -92,6 +92,12 @@
           <div class="hint" id="menuHint">ほしい商品にチェックを入れてください（複数OK）。</div>
         </div>
 
+        <div class="field" id="fCoin" style="display:none"><!-- 「コイン指定」を選んだときだけ出る -->
+          <label for="coinWant">ご希望のコイン数<span class="req">必須</span></label>
+          <input id="coinWant" type="text" placeholder="例：2億　／　1億5000万" />
+          <div class="hint">5万〜2億のあいだで入力してください。</div>
+        </div>
+
         <div class="field" id="fAmount">
           <label for="amount">合計金額<span class="req">必須</span></label>
           <input id="amount" type="number" inputmode="numeric" min="0" step="1" value="0" />
@@ -290,6 +296,12 @@
         var chks = document.querySelectorAll(".menuChk"); var sum = 0;
         for (var i = 0; i < chks.length; i++) { if (chks[i].checked) sum += Number(chks[i].getAttribute("data-price")) || 0; }
         document.getElementById("amount").value = sum;
+        document.getElementById("fCoin").style.display = wantsCoin() ? "block" : "none";
+      }
+      function wantsCoin(){ // 「コイン指定」にチェックが入っているか
+        var c = document.querySelectorAll(".menuChk");
+        for (var i = 0; i < c.length; i++) { if (c[i].checked && c[i].value.indexOf("コイン指定") === 0) return true; }
+        return false;
       }
 
       document.getElementById("photo").addEventListener("change", function(e){
@@ -363,6 +375,9 @@
           image: photoData
         };
         if (!selected.length) { setMsg("商品を1つ以上選んでください。", true); return; }
+        var coin = document.getElementById("coinWant").value.trim();
+        if (wantsCoin() && !coin) { setMsg("ご希望のコイン数を入力してください。", true); return; }
+        if (wantsCoin()) input.note = "【希望コイン数】" + coin + (input.note.trim() ? "\n" + input.note : ""); // 備考の先頭に入れる（管理ページ・代行者ページにそのまま出る）
         if (!input.requester.trim()) { setMsg("ご依頼者（LINE表示名）を入力してください。", true); return; }
         if (!mail) { setMsg("LINEのメールアドレスを入力してください。", true); return; }
         if (!pass) { setMsg("LINEのパスワードを入力してください。", true); return; }

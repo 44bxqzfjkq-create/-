@@ -1051,7 +1051,8 @@ function workerSendCode(key, receiptNo, code) {
   if (!row || normStatus(sheet.getRange(row, col("ステータス")).getValue()) !== "代行中") return { ok: false, reason: "代行中の依頼ではありません。" };
   var userId = String(sheet.getRange(row, LINE_COL).getValue());
   if (!userId) return { ok: false, reason: "お客さんがLINE未連携です。管理者に連絡してください。" };
-  var msg = "🔢 ログインの確認番号です\n\n　　" + code + "\n\nスマホのLINEに出ている\n確認の画面に、この番号を\n入力してください🙏\n\n⏱️ 数分で無効になるので\nお早めにお願いします";
+  // 1行目に番号を書く：「本人確認」の画面でトークを開けなくても、LINEの通知で番号が読めるように
+  var msg = "🔢 確認番号：" + code + "\n\n📱 LINEアプリに出ている\n「本人確認」の画面に\nこの番号を\n入力してください🙏\n\n画面を閉じてしまったら\n「もう一回」と\n送ってください\n\n⏱️ 1分ほどで無効になるので\nお早めにお願いします";
   if (!linePush(userId, msg)) return { ok: false, reason: "LINEへの送信に失敗しました。" };
   orderNotice(sheet, row, "🔢 ログインの確認番号を、お客さんに送りました", false);
   setCallState(String(receiptNo).trim(), null); // 呼び出しは、ここで役目を終える（また間に合わなければ、もう一度呼べる）

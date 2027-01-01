@@ -2287,7 +2287,7 @@ test("用がすんだあとに「お待たせしています 担当者から連�
     handle(u, o.lineText);
     env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中");
     env.aiQueue.push({ text: JSON.stringify({ reply: "x", need_staff: true, summary: "質問" }) });
-    handle(u, "あとどのくらいかかりそうですか？");
+    handle(u, "ゲストアカウントでもいいですか？");
     assert.ok(env.docStore["staffdue_" + u], "自動の連絡が予約されていない");
     return o;
   };
@@ -2354,6 +2354,59 @@ test("お知らせ：期間のあいだだけ、注文フォームとAIのマニ
   N.UNTIL = ymd(2); N.TEXT = "";
   assert.strictEqual(env.run("formNotice")(), "");
   assert.ok(env.run("buildManual")().indexOf("保証の対象外") >= 0 && env.run("matchFixedReply")("注意事項").indexOf("保証の対象外") >= 0);
+});
+
+// ---------------- 5k13. 「担当者行きログ」を見て直したところ ----------------
+test("ログからの直し：パスワードの見落とし／「進歩」「まだですか」／確認番号のやり直し／注文したいの言い回し／AIの返事の読み取り", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff" })); env.run("setup")();
+  const cred = (t) => env.run("looksLikeCredentials")(t);
+  ["Tarou0121です!", "Taro530121です", "20090101@taroでお願いします", "20090101＠taroでお願いします"].forEach(t => assert.ok(cred(t), "見落とし: " + t));
+  ["iPhone15でもできますか", "PayPay300円送りました", "katou331に送ればいいですか", "9790eeです", "受付番号 T-20261226-001 コード 28faec",
+   "2億でお願いします", "PINのコードはどうやって入力するの??", "https://pay.paypay.ne.jp/sqB6UPEVZQcNNioz を送りました"].forEach(t => assert.ok(!cred(t), "止めてしまう: " + t));
+
+  const handle = (u, text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", text); };
+  const last = () => msgText(lineCalls(env, "reply").pop().body.messages);
+  const staff = () => discordCalls(env).map(c => c.body.content || "").join("\n");
+  // 注文していない人
+  const N = "U" + "c1".repeat(16);
+  ["ツムツム代行お願いしたいです", "コイン2億", "2億コインお願いします", "ツムツム代行できますか?", "やりたいんですけど"].forEach(t => {
+    handle(N, t); assert.ok(last().indexOf("ご注文はこちらから") >= 0, t + " → " + last());
+  });
+  assert.strictEqual(aiCalls(env).length, 0, "決まった返事ですむのに、AIを使った");
+  // AIが考えすぎて上限で切れた → 考える量を減らして、もう1回
+  env.aiQueue.push({ raw: { content: [], stop_reason: "max_tokens", usage: {} } });
+  env.aiQueue.push({ text: JSON.stringify({ reply: "はい、大丈夫です", need_staff: false, summary: "x" }) });
+  handle(N, "土日もやっていますか？");
+  assert.strictEqual(aiCalls(env).length, 2); assert.strictEqual(aiCalls(env)[1].body.output_config.effort, "low");
+  assert.ok(last().indexOf("大丈夫") >= 0, last());
+  // 注文した人
+  const U = "U" + "c2".repeat(16);
+  const o = env.run("submitOrder")({ selected: ["コイン指定（5万〜2億）"], requester: "ふうま", amount: 300, contact: "wait@x.com:pw1234", note: "", image: IMG });
+  handle(U, o.lineText);
+  const n = aiCalls(env).length;
+  ["進歩", "しんぽ", "まだですか", "あとどれぐらいで出来る?", "今何番目くらいですか!?", "いつ頃できますか", "早くお願いします"].forEach(t => {
+    handle(U, t); assert.ok(last().indexOf(o.receiptNo) >= 0, t + " → " + last());
+  });
+  assert.strictEqual(aiCalls(env).length, n, "進み具合の返事ですむのに、AIを使った");
+  // 注文ずみの人の「2億でお願いします」は、フォームの案内ではなく担当者へ。AIの返事が空（need_staff: true）でも「読み取れない」にしない
+  const r = lineCalls(env, "reply").length;
+  env.aiQueue.push({ text: JSON.stringify({ reply: "", need_staff: true, closing: false, summary: "枚数の連絡" }) });
+  handle(U, "2億でお願いします");
+  assert.strictEqual(lineCalls(env, "reply").length, r, "担当者行きなのに、返事をした");
+  assert.ok(staff().indexOf("マニュアルにない内容") >= 0 && staff().indexOf("読み取れません") < 0, staff());
+  // 代行中：確認番号でつまずいた → 入力のしかたを返して、代行者に知らせる（担当者待ちの人でも）
+  env.run("adminSetStatus")("adminpw", o.receiptNo, "代行中"); env.run("workerStart")("workerpw", o.receiptNo);
+  const w = () => env.run("workerList")("workerpw").list.find(x => x.no === o.receiptNo).call;
+  ["すいません間違えて閉じちゃってPINコードを打てる欄が消えちゃいました", "もう一回やってください", "PINのコードはどうやって入力するの??", "LINEアプリの本人確認番号打てませんでした", "スキップしちゃいました"].forEach(t => {
+    env.run("setCallState")(o.receiptNo, null);
+    handle(U, t); assert.ok(last().indexOf("もう一度、番号を送ります") >= 0, t + " → " + last());
+    assert.strictEqual(w(), "ready", t);
+  });
+  assert.ok(staff().indexOf("確認番号でつまずいています") >= 0);
+  assert.strictEqual(aiCalls(env).length, n + 1);
+  // 確認番号は、1行目に書く（通知で読めるように）
+  env.run("workerSendCode")("workerpw", o.receiptNo, "123456");
+  assert.ok(lineCalls(env, "push").pop().body.messages[0].text.indexOf("🔢 確認番号：123456\n") === 0);
 });
 
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
