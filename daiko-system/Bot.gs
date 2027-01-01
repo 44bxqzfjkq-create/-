@@ -1510,6 +1510,64 @@ function syncRichMenu(userId) {
 }
 
 // ===================================================================
+// 待っているお客さんへの「お知らせ」を、まとめて送る
+// ===================================================================
+// 使い方：① 関数 waitNoticePreview を ▷実行（だれにも送らない。人数と文を、実行ログで見るだけ）
+//         ② よければ、関数 waitNoticeSend を ▷実行（送る）
+// 送る相手：注文が「未対応・代行中・再入力待ち」で、LINEとつながっている人だけ（1人1通）。
+//           友だち全員には送らない（送信数がすぐなくなるため）。「無視」の人・ブロックした人にも送らない
+// 文を変えるときは、下の TEXT を書き換える（1行は全角14文字まで）
+var WAIT_NOTICE = {
+  GAP_HOURS: 12, // 続けて2回送ってしまわないように、この時間は送り直せない
+  TEXT: "📢 お知らせ\n━━━━━━━━━━\n年末年始でご注文が\n集中していて\nお待たせしています🙏\n順番に進めています\n\n🔢 お願い\n代行を始めるときに\nLINEに「確認番号」を\n送ることがあります\n\n番号は1分ほどで\n使えなくなるので\n・LINEの通知をオンに\n・「代行を始めます」が\n　届いたら、LINEを\n　開いてお待ちください\n\n間に合わなかったときは\n「もう一回」と送ると\nもう一度送ります",
+  // 優先権をまだ付けていない人にだけ足す（{{円}} は、料金表の値段に置きかわる）
+  PRIORITY: "\n\n⚡ お急ぎの方へ\n「依頼優先権」（{{円}}円）を\n追加で注文すると\n先に対応します\n（メニューの「注文する」）",
+  FOOT: "\n━━━━━━━━━━\n📊 進み具合は\n「進捗」と送ると\n確認できます"
+};
+/** 送る相手（1人1回）。priority：その人の待っている注文に、もう優先権が付いているか */
+function waitNoticeTargets() {
+  var sheet = ordersSheet(), last = sheet.getLastRow(), out = [], seen = {}, store = PropertiesService.getDocumentProperties();
+  if (last < 2) return out;
+  sheet.getRange(2, 1, last - 1, STARTED_COL).getValues().forEach(function (v) {
+    var u = String(v[LINE_COL - 1]), menu = String(v[col("希望メニュー") - 1]);
+    if (!u || ["未対応", "代行中", "再入力待ち"].indexOf(normStatus(v[col("ステータス") - 1])) < 0 || isShopMenu(menu)) return;
+    if (seen[u]) { if (menu.indexOf("依頼優先権") >= 0) seen[u].priority = true; return; }
+    if (getLineRecord(u).status === "無視" || store.getProperty("blocked_" + u)) return;
+    seen[u] = { id: u, priority: menu.indexOf("依頼優先権") >= 0 }; out.push(seen[u]);
+  });
+  return out;
+}
+function waitNoticeText(priority) {
+  var yen = CONFIG.MENUS["依頼優先権"];
+  return WAIT_NOTICE.TEXT + (priority || !yen ? "" : WAIT_NOTICE.PRIORITY.replace("{{円}}", yen)) + WAIT_NOTICE.FOOT;
+}
+/** ① 送る前の確認（だれにも送らない）*/
+function waitNoticePreview() {
+  var t = waitNoticeTargets(), left = lineQuotaLeft(prop("LINE_TOKEN"));
+  Logger.log("送る相手：" + t.length + "人（うち、もう優先権つきの人 " + t.filter(function (x) { return x.priority; }).length + "人 → 優先権の案内は付けません）");
+  Logger.log("LINEの今月の残り送信数：" + (left === null ? "わかりません" : left === Infinity ? "上限なし" : left + "通") + "　→ 送ると " + t.length + "通 使います");
+  if (left !== null && left < t.length) Logger.log("★ 残りの送信数が足りません。このままでは送れません");
+  Logger.log("━━ 送る文（優先権をまだ付けていない人向け）━━\n" + waitNoticeText(false));
+  Logger.log("よければ、関数 waitNoticeSend を実行してください");
+  return { count: t.length, left: left };
+}
+/** ② 送る */
+function waitNoticeSend() {
+  var store = PropertiesService.getDocumentProperties(), lastAt = Number(store.getProperty("waitnotice_at") || 0);
+  var stop = function (why) { Logger.log("★ 送りませんでした：" + why); return { ok: false, reason: why }; };
+  if (Date.now() - lastAt < WAIT_NOTICE.GAP_HOURS * 3600000) return stop("前に送ってから " + WAIT_NOTICE.GAP_HOURS + "時間たっていません（同じお知らせを2回送らないため）");
+  var t = waitNoticeTargets(), left = lineQuotaLeft(prop("LINE_TOKEN"));
+  if (!t.length) return stop("送る相手がいません");
+  if (left !== null && left < t.length) return stop("LINEの残り送信数（" + left + "通）が、送る人数（" + t.length + "人）より少ないです");
+  store.setProperty("waitnotice_at", String(Date.now())); // 途中で止まっても、もう一度最初から送ってしまわないように、先に印をつける
+  var sent = 0;
+  t.forEach(function (x) { if (linePush(x.id, waitNoticeText(x.priority))) sent++; });
+  Logger.log("✅ " + sent + "人に送りました" + (sent < t.length ? "（★ " + (t.length - sent) + "人には送れませんでした）" : ""));
+  notifyAdmin("📢 待っているお客さん " + sent + "人に、お知らせを送りました" + (sent < t.length ? "（" + (t.length - sent) + "人には送れませんでした）" : ""));
+  return { ok: true, sent: sent, failed: t.length - sent };
+}
+
+// ===================================================================
 // Discordのテスト：チャンネルに「テスト」を送って、届くか確かめる
 // ===================================================================
 // 使い方：関数 testDiscord を選んで ▷実行 → 実行ログに、チャンネルごとの結果が出る

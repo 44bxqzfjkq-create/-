@@ -2441,6 +2441,34 @@ test("ログからの直し：パスワードの見落とし／「進歩」「�
   assert.ok(lineCalls(env, "push").pop().body.messages[0].text.indexOf("🔢 確認番号：123456\n") === 0);
 });
 
+// ---------------- 5k14. 待っているお客さんへの、お知らせの一斉送信 ----------------
+test("お知らせの一斉送信：待っている人だけに1人1通／確認は送らない／優先権つきの人には優先権の案内をしない／続けて2回は送らない", () => {
+  const env = makeEnv(BASE_PROPS); env.run("setup")();
+  const U = (c) => "U" + c.repeat(16);
+  const order = (u, sel, mail) => { const o = env.run("submitOrder")({ selected: sel, requester: "まち", amount: 300 * sel.length, contact: mail + "@x.com:pw1234", note: "", image: IMG }); env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(u, "rt", o.lineText); return o; };
+  order(U("e1"), ["ツムレベルMAX 1体"], "w1"); order(U("e1"), ["BAN保証"], "w1b");          // 2件待っている人 → 1通だけ
+  order(U("e2"), ["ツムレベルMAX 1体", "依頼優先権"], "w2");                                   // もう優先権つき
+  const done = order(U("e3"), ["ツムレベルMAX 1体"], "w3"); env.run("adminSetStatus")("adminpw", done.receiptNo, "完了"); // 終わった人
+  const hold = order(U("e4"), ["ツムレベルMAX 1体"], "w4"); env.run("adminSetStatus")("adminpw", hold.receiptNo, "保留"); // 保留の人
+  order(U("e5"), ["ツムレベルMAX 1体"], "w5"); env.docStore["blocked_" + U("e5")] = "1";       // ブロックした人
+  env.run("submitOrder")({ selected: ["ツムレベルMAX 1体"], requester: "未連携", amount: 300, contact: "w6@x.com:pw1234", note: "", image: IMG }); // LINEとつながっていない
+  const p0 = lineCalls(env, "push").length;
+  assert.strictEqual(env.run("waitNoticePreview")().count, 2);
+  assert.strictEqual(lineCalls(env, "push").length, p0, "確認なのに送った");
+  const r = env.run("waitNoticeSend")();
+  assert.deepStrictEqual([r.ok, r.sent, r.failed], [true, 2, 0]);
+  const sent = lineCalls(env, "push").slice(p0).map(c => [c.body.to, c.body.messages[0].text]);
+  assert.deepStrictEqual(sent.map(x => x[0]).sort(), [U("e1"), U("e2")]);
+  const text = (u) => sent.find(x => x[0] === u)[1];
+  assert.ok(text(U("e1")).indexOf("確認番号") >= 0 && text(U("e1")).indexOf("「依頼優先権」（300円）") >= 0, text(U("e1")));
+  assert.ok(text(U("e2")).indexOf("確認番号") >= 0 && text(U("e2")).indexOf("依頼優先権") < 0, "優先権つきの人に、優先権を案内した");
+  assert.strictEqual(env.run("waitNoticeSend")().ok, false, "続けて2回送れた");
+  assert.strictEqual(lineCalls(env, "push").length, p0 + 2);
+  // 残りの送信数が足りなければ、1通も送らない
+  delete env.docStore.waitnotice_at; env.lineQuota.type = "limited"; env.lineQuota.value = 200; env.lineQuota.used = 199;
+  assert.strictEqual(env.run("waitNoticeSend")().ok, false); assert.strictEqual(lineCalls(env, "push").length, p0 + 2);
+});
+
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();
