@@ -10,6 +10,13 @@
       .wrap{max-width:480px;margin:0 auto;padding:16px 14px 40px;}
       h1{font-size:20px;margin:8px 4px 4px;}
       .lead{color:var(--sub);font-size:13px;margin:0 4px 16px;}
+      /* 送り方の4ステップ（フォームのいちばん上）*/
+      .howto{background:#fff;border:2px solid var(--accent);border-radius:12px;padding:12px 14px;margin:0 0 14px;font-size:14px;}
+      .howto b.ttl{display:block;font-size:15px;color:var(--accent-d);margin-bottom:6px;}
+      .howto ol{margin:0;padding:0;list-style:none;counter-reset:s;}
+      .howto li{counter-increment:s;position:relative;padding:5px 0 5px 34px;line-height:1.5;}
+      .howto li::before{content:counter(s);position:absolute;left:0;top:5px;width:24px;height:24px;border-radius:50%;background:var(--accent);color:#fff;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;}
+      .howto .warn{margin-top:8px;padding:8px 10px;background:#fdecea;border-radius:8px;color:var(--danger);font-weight:700;font-size:13px;}
       .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;}
       .field{margin-bottom:16px;}
       label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;}
@@ -73,6 +80,16 @@
       </div>
       <h1 id="pageTitle"><?= appTitle ?></h1>
       <p class="lead" id="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
+      <div class="howto" id="howto">
+        <b class="ttl">📝 送り方（4ステップ）</b>
+        <ol>
+          <li>名前を書いて、ほしい商品に<b>チェック</b>を入れる</li>
+          <li><b>PayPayで支払う</b> → 支払いの画面を<b>スクショ</b>する</li>
+          <li>メールアドレス・パスワードを入れて、スクショを付けて<b>「送信する」</b>を押す</li>
+          <li>出てきた緑のボタン<b>「LINEで受付を完了する」</b>を押して、そのままLINEで<b>送信</b>する</li>
+        </ol>
+        <div class="warn">⚠️ ④までやらないと、受付が完了しません（お支払いだけでは、ご注文は届きません）</div>
+      </div>
 
       <div class="card" id="formCard">
         <div class="field notice" id="topNotice" style="display:none"></div><!-- 年末年始の混雑などのお知らせ（期間のあいだだけ出る）-->
@@ -213,7 +230,7 @@
         var $ = function(id){ return document.getElementById(id); };
         // 見た目を「お店」の形にする：いちばん上に案内、①えらぶ → ②支払う → ③名前とスクショ の順に並べる
         document.body.className = "shop";
-        $("shopHero").style.display = "block"; $("pageTitle").style.display = "none"; $("lead").style.display = "none";
+        $("shopHero").style.display = "block"; $("pageTitle").style.display = "none"; $("lead").style.display = "none"; $("howto").style.display = "none";
         $("tsumOnly").style.display = "none"; $("fReceipt").style.display = "none"; $("fAmount").style.display = "none";
         var card = $("formCard"), btn = $("submitBtn");
         [$("fMenu"), $("fPay"), $("fRequester"), $("fPhoto"), $("fNote")].forEach(function(f){ card.insertBefore(f, btn); });
