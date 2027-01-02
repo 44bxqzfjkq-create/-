@@ -2469,6 +2469,22 @@ test("お知らせの一斉送信：待っている人だけに1人1通／確認
   assert.strictEqual(env.run("waitNoticeSend")().ok, false); assert.strictEqual(lineCalls(env, "push").length, p0 + 2);
 });
 
+// ---------------- 5k15. フォームの送り方がわからない人 ----------------
+test("フォームの送り方：「注文フォームとは？」「送り方がわからない」には、4ステップとリンクをすぐ返す（AIは使わない）", () => {
+  const env = makeEnv(Object.assign({}, BASE_PROPS, { APP_URL: "https://script.test/exec" })); env.run("setup")();
+  const U = "U" + "f1".repeat(16);
+  const handle = (text) => { env.run("BOT_STATE").replied = false; env.run("handleTextMessage")(U, "rt", text); };
+  const last = () => msgText(lineCalls(env, "reply").pop().body.messages);
+  ["注文フォームとは?", "フォームの送り方がわからない", "フォームどうやって送るの", "どうやって注文するんですか", "フォームってどこ？", "送り方教えて"].forEach(t => {
+    handle(t);
+    assert.ok(last().indexOf("フォームの送り方") >= 0 && last().indexOf("LINEで受付を") >= 0 && last().indexOf("https://script.test/exec") >= 0, t + " → " + last());
+  });
+  assert.strictEqual(aiCalls(env).length, 0);
+  // 支払いの報告やトラブルは、送り方の案内にしない
+  ["フォーム送りました", "フォーム送ったのに届かない"].forEach(t => assert.strictEqual(env.run("intentKey")(t), "", t));
+  assert.ok(env.run("buildManual")().indexOf("お支払いだけでは、ご注文は届きません") >= 0);
+});
+
 // ---------------- 5l. Discordのチャンネル分け（依頼／お客さん対応／お知らせ） ----------------
 test("Discord：通常依頼には注文だけ。返事が必要なものは「お客さん対応」に名前つきで、それ以外は「お知らせ」へ", () => {
   const env = makeEnv(Object.assign({}, BASE_PROPS, { DISCORD_STAFF: "https://discord.test/staff", DISCORD_INFO: "https://discord.test/info" })); env.run("setup")();

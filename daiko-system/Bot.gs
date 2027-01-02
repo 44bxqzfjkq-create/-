@@ -40,6 +40,8 @@ var BOT = {
     { label: "❓ よくある質問", text: "質問" }, { label: "⭐ 実績・口コミ", text: "実績" }, { label: "⚠️ 注意事項", text: "注意事項" }
   ],
   ORDER_REPLY: "📝 ご注文はこちらから👇\n",
+  // 「フォームの送り方がわからない」「注文フォームとは？」→ 4ステップと、フォームのリンク（AIは使わない）
+  HOWTO_REPLY: "📝 フォームの送り方\n━━━━━━━━━━\n1️⃣ 名前を書いて\n　 商品にチェック✅\n\n2️⃣ PayPayで支払う\n　 → 画面をスクショ📸\n\n3️⃣ メールアドレスと\n　 パスワードを入れて\n　 スクショを付けて\n　「送信する」を押す\n\n4️⃣ 緑のボタン\n　「LINEで受付を\n　 完了する」を押して\n　 そのまま送信📩\n━━━━━━━━━━\n⚠️ 4️⃣までやらないと\n受付が完了しません\n（お支払いだけでは\n　届きません）\n\n👇 フォームはこちら\n",
   SAFE_WORDS: ["katou331"], // お店のPayPayのID（フォームに出ている）。お客さんが書いても、パスワード扱いにしない
   SOURCE_ADD_FRIEND: "\n\n👇 友だち追加も\nお願いします",
   BUSY_REPLY: "🙇 ただいま問い合わせが\n混み合っています。\n\n少し時間をおいて\nもう一度お送りください🙏",
@@ -325,6 +327,7 @@ function matchFixedReply(text) {
 function intentKey(text) {
   var t = normalizeText(text).toLowerCase();
   if (!t || t.length > 16) return "";
+  if (/(フォーム|注文).{0,6}(わから|分から|とは|って(何|なに)|どうやって|どうすれば|送り方|やり方|入れ方|書き方)|送り方|入れ方|書き方|どうやって(注文|送|頼|買)|フォーム(は|って)?(どこ|何|なに)/.test(t) && !/(返金|キャンセル|払った|送った|送りました|届)/.test(t)) return "送り方";
   if (/(払|送っ|送り|振込|振り込|入金|済|違|ちが|おかしい|高い|高く|安く|まけ|返金|キャンセル|連絡|たら|垢|アカウント|プロスピ|イーフ|ポケポケ|レジェンズ|ぷにぷに)/.test(t)) return "";
   if (/(料金|値段|ねだん|価格|金額|いくら|何円)/.test(t)) return "料金";
   if (/(流れ|注文方法|頼み方|たのみ方|やり方|買い方|手順)/.test(t)) return "流れ";
@@ -823,9 +826,11 @@ function handleTextMessage(userId, replyToken, rawText) {
     if (PRICE_IMAGE.KEYS.indexOf(normalizeText(ftext)) >= 0) markPriceSeen(userId);
     return;
   }
-  if (intent === "注文" || intent === "メニュー") { // 注文したい → フォームのリンク／メニュー → 押せるボタンで案内
-    if (intent === "注文") lineReply(replyToken, BOT.ORDER_REPLY + appUrl()); else lineReplyQuick(replyToken, BOT.MENU_REPLY, BOT.MENU_BUTTONS);
-    addHistory(userId, text, intent === "注文" ? "（注文フォームのリンクを送りました）" : "（メニューのボタンを出しました）");
+  if (intent === "注文" || intent === "メニュー" || intent === "送り方") { // 注文したい → フォームのリンク／メニュー → 押せるボタンで案内／送り方 → 4ステップ
+    if (intent === "注文") lineReply(replyToken, BOT.ORDER_REPLY + appUrl());
+    else if (intent === "送り方") lineReply(replyToken, BOT.HOWTO_REPLY + appUrl());
+    else lineReplyQuick(replyToken, BOT.MENU_REPLY, BOT.MENU_BUTTONS);
+    addHistory(userId, text, intent === "注文" ? "（注文フォームのリンクを送りました）" : intent === "送り方" ? "（フォームの送り方を送りました）" : "（メニューのボタンを出しました）");
     upsertLineRecord(userId, name, {});
     return;
   }
