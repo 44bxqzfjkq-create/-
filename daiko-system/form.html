@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <base target="_top" />
+    <meta charset="utf-8" />
+    <style>
+      :root{--bg:#f5f6f8;--card:#fff;--line:#e3e6ea;--text:#1f2933;--sub:#66727f;--accent:#2f7d32;--accent-d:#266a29;--danger:#c0392b;}
+      *{box-sizing:border-box;}
+      body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;line-height:1.6;}
+      .wrap{max-width:480px;margin:0 auto;padding:16px 14px 40px;}
+      h1{font-size:20px;margin:8px 4px 4px;}
+      .lead{color:var(--sub);font-size:13px;margin:0 4px 16px;}
+      .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;}
+      .field{margin-bottom:16px;}
+      label{display:block;font-size:14px;font-weight:600;margin-bottom:6px;}
+      label .req{color:var(--danger);font-size:12px;margin-left:4px;}
+      label .opt{color:var(--sub);font-size:12px;margin-left:4px;}
+      input[type=text],input[type=number],textarea{width:100%;padding:12px;font-size:16px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--text);}
+      textarea{min-height:80px;resize:vertical;}
+      .hint{font-size:12px;color:var(--sub);margin-top:6px;}
+      .notice{background:#fff8e6;border:1px solid #f0c36d;border-radius:10px;padding:12px;font-size:13px;line-height:1.6;}
+      #topNotice{white-space:pre-line;font-size:14px;font-weight:700;}
+      .notice ul{margin:4px 0 10px;padding-left:18px;} .notice ul:last-child{margin-bottom:0;} .notice li{margin:3px 0;}
+      /* ===== アカウント販売のページ（body.shop のときだけ）===== */
+      #shopHero{background:linear-gradient(135deg,#0b2350,#27408b);color:#fff;border-radius:16px;padding:18px 16px;margin-bottom:12px;}
+      #shopHero .ht{font-size:22px;font-weight:800;} #shopHero .hs{font-size:13px;opacity:.9;margin-top:2px;}
+      #shopHero .steps{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px;font-size:12px;font-weight:700;}
+      #shopHero .steps span{background:rgba(255,255,255,.16);border-radius:999px;padding:5px 10px;} #shopHero .steps i{font-style:normal;color:#f3d27a;}
+      body.shop label{font-size:15px;font-weight:800;}
+      .games{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 14px;}
+      .gtab{background:#fff;color:var(--g);border:2px solid var(--g);border-radius:12px;padding:10px 6px;cursor:pointer;display:flex;flex-direction:column;gap:1px;align-items:center;width:auto;}
+      .gtab .ge{font-size:26px;line-height:1.2;} .gtab .gn{font-size:14px;font-weight:800;line-height:1.25;text-align:center;}
+      .gtab .gc{font-size:11px;font-weight:700;margin-top:3px;padding:1px 8px;border-radius:999px;background:var(--g);color:#fff;}
+      .gtab.on{background:var(--g);color:#fff;box-shadow:0 3px 10px rgba(0,0,0,.18);} .gtab.on .gc{background:#fff;color:var(--g);}
+      .gtab.none{border-color:#c9ced6;color:#8a94a0;background:#f3f4f6;} .gtab.none .gc{background:#8a94a0;} .gtab.none.on{background:#8a94a0;color:#fff;} .gtab.none.on .gc{background:#fff;color:#8a94a0;}
+      .ghead{font-weight:800;font-size:15px;color:var(--g);border-left:5px solid var(--g);padding:2px 0 2px 8px;margin:4px 0 8px;}
+      .item{display:flex;align-items:center;gap:10px;padding:12px;border:2px solid var(--line);border-radius:12px;margin-bottom:8px;cursor:pointer;background:#fff;}
+      .item input{position:absolute;opacity:0;width:0;height:0;}
+      .item .ick{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid #c9ced6;color:transparent;font-weight:800;font-size:14px;display:flex;align-items:center;justify-content:center;}
+      .item.picked{border-color:var(--g);background:#fafcff;box-shadow:0 2px 8px rgba(0,0,0,.08);} .item.picked .ick{background:var(--g);border-color:var(--g);color:#fff;}
+      .item .imid{flex:1;min-width:0;display:flex;flex-direction:column;} .item .inm{font-weight:800;font-size:15px;}
+      .item .ilf{font-size:12px;color:#2e7d32;font-weight:700;} .item .ilf.few{color:var(--danger);}
+      .item .ipr{font-weight:800;font-size:20px;white-space:nowrap;color:var(--g);}
+      .soldout{padding:16px;text-align:center;color:var(--sub);border:2px dashed #c9ced6;border-radius:12px;background:#fafafa;}
+      #shopTotal{background:#fff8e6;border:2px solid #f0c36d;border-radius:12px;padding:10px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;}
+      #shopTotal .tl{font-size:13px;font-weight:700;color:#8a6d1a;} #shopTotal .tp{font-size:26px;font-weight:800;color:#c0392b;} #shopTotal .tn{font-size:12px;color:var(--sub);width:100%;}
+      body.shop #submitBtn{background:linear-gradient(135deg,#0b2350,#27408b);font-size:17px;padding:16px;}
+      .menu-row{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;font-size:15px;cursor:pointer;}
+      .menu-row input[type=checkbox]{width:20px;height:20px;flex:0 0 auto;}
+      .receipt-note{background:#eef6ee;border:1px dashed #b7d7b8;color:var(--accent-d);border-radius:8px;padding:10px 12px;font-size:13px;}
+      .pay-btn,.line-btn{display:block;text-align:center;padding:13px;background:#06c755;color:#fff;border-radius:8px;text-decoration:none;font-weight:700;}
+      button{width:100%;padding:14px;font-size:16px;font-weight:700;color:#fff;background:var(--accent);border:none;border-radius:10px;cursor:pointer;}
+      button:disabled{opacity:.6;cursor:default;}
+      .msg{margin-top:14px;font-size:14px;}
+      .msg.error{color:var(--danger);}
+      .err{color:var(--danger);font-size:13px;}
+      .done{text-align:center;padding:20px 12px;}
+      .done .big{font-size:16px;font-weight:800;margin:10px 0;color:var(--accent-d);}
+      .done .num{display:inline-block;background:#eef6ee;border-radius:8px;padding:6px 14px;font-size:20px;font-weight:800;}
+      .step{margin:16px 0 12px;text-align:left;background:#fff8e1;border:1px solid #ffe0a3;border-radius:8px;padding:12px;font-size:14px;}
+      .sub-note{margin-top:14px;text-align:left;font-size:12px;color:var(--sub);}
+      #lineTextBox{margin:6px 0 8px;font-size:13px;}
+      .link{display:inline-block;margin-top:18px;color:var(--accent-d);font-size:14px;text-decoration:underline;cursor:pointer;}
+      img#preview{max-width:100%;margin-top:10px;border:1px solid var(--line);border-radius:8px;}
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div id="shopHero" style="display:none"><!-- アカウント販売のページの、いちばん上の案内 -->
+        <div class="ht">🎮 アカウント販売</div>
+        <div class="hs">ほしいゲームのアカウントを、かんたん3ステップで</div>
+        <div class="steps"><span>① えらぶ</span><i>›</i><span>② PayPayで支払う</span><i>›</i><span>③ LINEで受け取る</span></div>
+      </div>
+      <h1 id="pageTitle"><?= appTitle ?></h1>
+      <p class="lead" id="lead">ご希望内容をご記入ください。<br />※記入後受付が完了します。</p>
+
+      <div class="card" id="formCard">
+        <div class="field notice" id="topNotice" style="display:none"></div><!-- 年末年始の混雑などのお知らせ（期間のあいだだけ出る）-->
+        <div class="field" id="fReceipt">
+          <label>受付番号</label>
+          <div class="receipt-note">送信後に自動で発行されます（例: T-YYYYMMDD-001）。</div>
+        </div>
+
+        <div class="field" id="fRequester">
+          <label for="requester"><span id="reqLabel">ご依頼者</span>（LINEの表示名）<span class="req">必須</span></label>
+          <input id="requester" type="text" placeholder="LINEの表示名を入力してください" />
+        </div>
+
+        <div class="field" id="fMenu">
+          <label><span id="menuLabel">ご希望の商品</span><span class="req">必須</span></label>
+          <div id="menuList"></div>
+          <div class="hint" id="menuHint">ほしい商品にチェックを入れてください（複数OK）。</div>
+        </div>
+
+        <div class="field" id="fCoin" style="display:none"><!-- 「コイン指定」を選んだときだけ出る -->
+          <label for="coinWant">ご希望のコイン数<span class="req">必須</span></label>
+          <input id="coinWant" type="text" placeholder="例：2億　／　1億5000万" />
+          <div class="hint">5万〜2億のあいだで入力してください。</div>
+        </div>
+
+        <div class="field" id="fAmount">
+          <label for="amount">合計金額<span class="req">必須</span></label>
+          <input id="amount" type="number" inputmode="numeric" min="0" step="1" value="0" />
+          <div class="hint" id="amountHint">選んだ商品の合計が自動計算されます（手入力で変更可）。</div>
+        </div>
+
+        <div class="field" id="fPay">
+          <label id="payLabel" style="display:none">② PayPayでお支払い</label>
+          <div id="shopTotal" style="display:none"></div>
+          <p class="hint" style="font-size:14px; color:#1f2933; margin-bottom:8px;">
+            PayPayを開く → アプリ内で「送る」→ ID katou331 を検索 送金
+          </p>
+          <a class="pay-btn" href="https://paypay.ne.jp/" target="_blank" rel="noopener">お支払いはこちら</a>
+        </div>
+
+        <div id="tsumOnly"><!-- ツムツム代行のときだけ出す（アカウント販売のページでは隠す）-->
+        <div class="field notice">
+          <b>✅ 代行前の確認</b>
+          <ul>
+            <li>LINEに<b>メールアドレスの登録</b>が必要です</li>
+            <li>LINE → ホーム → 設定 → アカウント → <b>二要素認証を「オフ」</b>にしてください（推奨）</li>
+            <li>ログインできないときは、LINEのパスワードを変更すると、できるようになることがあります</li>
+            <li>代行を始めるときに、<b>確認番号の入力</b>が必要になることがあります。LINEで番号を送るので、<b>1分以内</b>に入力してください（LINEの通知をオンに）</li>
+          </ul>
+          <b>⚠️ 注意事項</b>
+          <ul>
+            <li>1か月（1日〜月末）に<b>2.14億コイン以上</b>かせぐとBANされます（次の月の1日にリセット）</li>
+            <li>代行によるアカウントの停止は、<b>自己責任</b>でお願いします（BAN保証つきの方は、保証のとおり対応します）</li>
+            <li><b>BAN保証</b>は、上の注意事項を守っていただいた場合に限ります。守らなかった場合は、<b>保証の対象外</b>です</li>
+          </ul>
+        </div>
+
+        <div class="field">
+          <label for="acMail">LINEのメールアドレス<span class="req">必須</span></label>
+          <input id="acMail" type="text" inputmode="email" placeholder="例）abc@example.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        </div>
+
+        <div class="field">
+          <label for="acPass">LINEのパスワード<span class="req">必須</span></label>
+          <input id="acPass" type="text" placeholder="LINEに登録しているパスワード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />
+          <div class="hint">大文字・小文字もそのまま入力してください。</div>
+        </div>
+
+        </div><!-- /tsumOnly -->
+
+        <div class="field" id="fNote">
+          <label for="note">備考<span class="opt">任意</span></label>
+          <textarea id="note" placeholder="ご要望・ご質問など"></textarea>
+        </div>
+
+        <div class="field" id="fPhoto">
+          <label for="photo"><span id="photoLabel">支払いの写真</span><span class="opt" id="photoOpt">任意</span></label>
+          <input id="photo" type="file" accept="image/*" />
+          <div class="hint">送金のスクショなど。送信前に自動で縮小されます。</div>
+          <img id="preview" alt="プレビュー" style="display:none" />
+        </div>
+
+        <button id="submitBtn" onclick="onSubmit()">送信する</button>
+        <div class="msg" id="msg"></div>
+        <div class="hint" style="text-align:center;margin-top:10px">※ご注文の内容は、サービスの改善のために使わせていただきます</div>
+      </div>
+
+      <div class="card done" id="doneCard" style="display:none">
+        <div>ご注文を受け付けました ✅</div>
+        <div class="big">受付番号</div>
+        <div class="num" id="doneNo">-</div>
+
+        <div class="step">
+          <b>あと1ステップです！</b><br />
+          下のボタンを押してLINEを開き、そのまま<b>送信</b>してください。<br />
+          これで受付が完了し、進み具合や納品のお知らせがLINEに届きます。
+        </div>
+
+        <a class="line-btn" id="lineBtn" href="#" target="_blank" rel="noopener" style="display:none">LINEで受付を完了する</a>
+
+        <div class="sub-note">
+          ボタンでLINEが開かないときは、下の文章をコピーして、公式LINEに送ってください。
+          <input id="lineTextBox" type="text" readonly />
+          <button type="button" onclick="copyLine()">文章をコピー</button>
+          <div id="copyMsg" style="font-size:12px;color:#2f7d32;margin-top:6px;"></div>
+        </div>
+
+        <span class="link" onclick="resetForm()">続けて入力する</span>
+      </div>
+    </div>
+
+    <script id="menusData" type="application/json"><?!= menusJson ?></script>
+    <script id="reqPhotoData" type="application/json"><?!= requirePhoto ?></script>
+    <script id="shopData" type="application/json"><?!= shopJson ?></script>
+    <script id="noticeData" type="application/json"><?!= noticeJson ?></script>
+    <script>
+      var MENUS = {};
+      var REQUIRE_PHOTO = false;
+      try { MENUS = JSON.parse(document.getElementById("menusData").textContent || "{}"); } catch (e) {}
+      try { REQUIRE_PHOTO = JSON.parse(document.getElementById("reqPhotoData").textContent || "false"); } catch (e) {}
+
+      var photoData = null;
+      // いちばん上のお知らせ（サーバーが、期間のあいだだけ文を渡してくる）
+      try {
+        var noticeText = JSON.parse(document.getElementById("noticeData").textContent || '""');
+        if (noticeText) { var tn = document.getElementById("topNotice"); tn.textContent = noticeText; tn.style.display = "block"; }
+      } catch (e) {}
+      // アカウント販売のページ（?page=shop）のときは、在庫のある商品の一覧が入る。ふつうの注文フォームでは null
+      var SHOP = null;
+      try { SHOP = JSON.parse(document.getElementById("shopData").textContent || "null"); } catch (e) {}
+
+      // ゲームごとの色としるし（一覧にないゲームは、下の色を順番に使う）
+      var GAME_STYLE = { "プロスピ": ["⚾", "#1565c0"], "ドラゴンボールレジェンズ": ["🐉", "#ef6c00"], "ポケポケ": ["🃏", "#d32f2f"], "イーフット": ["⚽", "#00897b"] };
+      var GAME_COLORS = ["#6a1b9a", "#455a64", "#ad1457", "#5d4037"];
+      function yen(n){ return "¥" + Number(n).toLocaleString("ja-JP"); }
+
+      function buildShop(list){
+        var $ = function(id){ return document.getElementById(id); };
+        // 見た目を「お店」の形にする：いちばん上に案内、①えらぶ → ②支払う → ③名前とスクショ の順に並べる
+        document.body.className = "shop";
+        $("shopHero").style.display = "block"; $("pageTitle").style.display = "none"; $("lead").style.display = "none";
+        $("tsumOnly").style.display = "none"; $("fReceipt").style.display = "none"; $("fAmount").style.display = "none";
+        var card = $("formCard"), btn = $("submitBtn");
+        [$("fMenu"), $("fPay"), $("fRequester"), $("fPhoto"), $("fNote")].forEach(function(f){ card.insertBefore(f, btn); });
+        $("menuLabel").textContent = "① ゲームとアカウントをえらぶ";
+        $("menuHint").style.display = "none";
+        $("payLabel").style.display = "block"; $("shopTotal").style.display = "flex";
+        $("reqLabel").textContent = "③ あなたの名前";
+        $("photoLabel").textContent = "④ お支払いのスクショ";
+        btn.textContent = "この内容で申し込む";
+        function total(p){
+          $("amount").value = p ? p.price : 0;
+          $("shopTotal").innerHTML = p ? '<span class="tl">お支払い金額</span><span class="tp"></span><span class="tn"></span>' : '<span class="tl">上でアカウントをえらぶと、金額が出ます</span>';
+          if (p) { $("shopTotal").querySelector(".tp").textContent = yen(p.price); $("shopTotal").querySelector(".tn").textContent = p.game + "｜" + p.name; }
+        }
+        total(null);
+
+        var items = SHOP.items || [], games = (SHOP.games || []).slice();
+        items.forEach(function(p){ if (games.indexOf(p.game) < 0) games.push(p.game); }); // 一覧にないゲームも出す
+        var left = function(g){ return items.filter(function(p){ return p.game === g; }).reduce(function(t, p){ return t + p.left; }, 0); };
+        var style = function(g){ return GAME_STYLE[g] || ["🎮", GAME_COLORS[Math.max(0, games.indexOf(g)) % GAME_COLORS.length]]; };
+        if (!items.length) { list.innerHTML = '<div class="soldout">ただいま在庫がありません🙏<br>入荷までお待ちください。</div>'; btn.disabled = true; return; }
+        var tabs = document.createElement("div"); tabs.className = "games";
+        var head = document.createElement("div"); head.className = "ghead";
+        var box = document.createElement("div");
+        list.appendChild(tabs); list.appendChild(head); list.appendChild(box);
+        function show(g){
+          Array.prototype.forEach.call(tabs.children, function(t){ t.className = "gtab" + (t.getAttribute("data-g") === g ? " on" : "") + (left(t.getAttribute("data-g")) ? "" : " none"); });
+          total(null);
+          head.style.setProperty("--g", style(g)[1]); head.textContent = style(g)[0] + " " + g + " のアカウント";
+          box.innerHTML = "";
+          var mine = items.filter(function(p){ return p.game === g; });
+          if (!mine.length) { box.innerHTML = '<div class="soldout">ただいま売り切れです🙏<br>入荷までお待ちください。</div>'; return; }
+          mine.forEach(function(p){
+            var row = document.createElement("label"); row.className = "item"; row.style.setProperty("--g", style(g)[1]);
+            var rb = document.createElement("input"); rb.type = "radio"; rb.name = "shopItem"; rb.value = items.indexOf(p); rb.className = "shopChk";
+            rb.addEventListener("change", function(){
+              total(p);
+              Array.prototype.forEach.call(box.children, function(r){ r.className = "item" + (r === row ? " picked" : ""); });
+            });
+            var mid = document.createElement("span"); mid.className = "imid";
+            var nm = document.createElement("span"); nm.className = "inm"; nm.textContent = p.name;
+            var lf = document.createElement("span"); lf.className = "ilf" + (p.left <= 2 ? " few" : ""); lf.textContent = p.left <= 2 ? "残りわずか！あと" + p.left + "個" : "在庫あり（" + p.left + "個）";
+            mid.appendChild(nm); mid.appendChild(lf);
+            var pr = document.createElement("span"); pr.className = "ipr"; pr.textContent = yen(p.price);
+            var ck = document.createElement("span"); ck.className = "ick"; ck.textContent = "✓";
+            row.appendChild(rb); row.appendChild(ck); row.appendChild(mid); row.appendChild(pr); box.appendChild(row);
+          });
+        }
+        games.forEach(function(g){
+          var t = document.createElement("button"); t.type = "button"; t.setAttribute("data-g", g); t.style.setProperty("--g", style(g)[1]);
+          var n = left(g);
+          t.innerHTML = '<span class="ge"></span><span class="gn"></span><span class="gc">' + (n ? "在庫あり" : "売り切れ") + '</span>';
+          t.children[0].textContent = style(g)[0]; t.children[1].textContent = g;
+          t.addEventListener("click", function(){ show(g); });
+          tabs.appendChild(t);
+        });
+        show(games.filter(left)[0] || games[0]); // 最初は、在庫のあるゲームを開く
+      }
+
+      (function(){
+        var list = document.getElementById("menuList");
+        if (SHOP) { buildShop(list); return; }
+        var keys = Object.keys(MENUS);
+        if (!keys.length) { list.innerHTML = '<div class="err">※商品が読み込めませんでした。</div>'; return; }
+        keys.forEach(function(n){
+          var price = Number(MENUS[n]) || 0;
+          var row = document.createElement("label"); row.className = "menu-row";
+          var cb = document.createElement("input");
+          cb.type = "checkbox"; cb.value = n; cb.className = "menuChk"; cb.setAttribute("data-price", price);
+          cb.addEventListener("change", recalc);
+          var span = document.createElement("span");
+          span.textContent = n + (price > 0 ? "　¥" + price : "");
+          row.appendChild(cb); row.appendChild(span); list.appendChild(row);
+        });
+      })();
+
+      if (REQUIRE_PHOTO) { var po = document.getElementById("photoOpt"); po.textContent = "必須"; po.className = "req"; }
+
+      function recalc(){
+        var chks = document.querySelectorAll(".menuChk"); var sum = 0;
+        for (var i = 0; i < chks.length; i++) { if (chks[i].checked) sum += Number(chks[i].getAttribute("data-price")) || 0; }
+        document.getElementById("amount").value = sum;
+        document.getElementById("fCoin").style.display = wantsCoin() ? "block" : "none";
+      }
+      function wantsCoin(){ // 「コイン指定」にチェックが入っているか
+        var c = document.querySelectorAll(".menuChk");
+        for (var i = 0; i < c.length; i++) { if (c[i].checked && c[i].value.indexOf("コイン指定") === 0) return true; }
+        return false;
+      }
+
+      document.getElementById("photo").addEventListener("change", function(e){
+        var file = e.target.files && e.target.files[0]; photoData = null;
+        var preview = document.getElementById("preview"); preview.style.display = "none"; setMsg("");
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function(ev){
+          var original = ev.target.result;
+          photoData = { dataUrl: original, name: file.name || "payment" };
+          var img = new Image();
+          img.onload = function(){
+            try {
+              var MAX = 1600, w = img.width, h = img.height;
+              if (w > MAX || h > MAX) { if (w >= h) { h = Math.round(h*MAX/w); w = MAX; } else { w = Math.round(w*MAX/h); h = MAX; } }
+              var c = document.createElement("canvas"); c.width = w; c.height = h;
+              c.getContext("2d").drawImage(img, 0, 0, w, h);
+              var dataUrl = c.toDataURL("image/jpeg", 0.8);
+              photoData = { dataUrl: dataUrl, name: (file.name || "payment") + ".jpg" };
+              preview.src = dataUrl; preview.style.display = "block";
+            } catch (err) { setMsg("写真は添付できました（プレビュー不可）。", false); }
+          };
+          img.onerror = function(){ setMsg("写真は添付できました（プレビュー不可）。", false); };
+          img.src = original;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      function setMsg(t, err){ var m = document.getElementById("msg"); m.textContent = t || ""; m.className = "msg" + (err ? " error" : ""); }
+
+      function done(res){ // 送信のあと（注文フォーム・販売ページで同じ）
+        var btn = document.getElementById("submitBtn");
+        if (res && res.ok) {
+          document.getElementById("doneNo").textContent = res.receiptNo;
+          document.getElementById("lineTextBox").value = res.lineText;
+          var lb = document.getElementById("lineBtn");
+          if (res.lineUrl) { lb.href = res.lineUrl; lb.style.display = "block"; } else { lb.style.display = "none"; }
+          document.getElementById("formCard").style.display = "none";
+          document.getElementById("doneCard").style.display = "block";
+          window.scrollTo(0,0);
+        } else {
+          setMsg((res && res.message) || "送信に失敗しました。", true);
+          btn.disabled = false; btn.textContent = "送信する";
+        }
+      }
+      function failed(err){ setMsg("通信エラー: " + (err && err.message ? err.message : err), true); var btn = document.getElementById("submitBtn"); btn.disabled = false; btn.textContent = "送信する"; }
+
+      function onShopSubmit(){
+        var pick = document.querySelector(".shopChk:checked"), p = pick ? SHOP.items[Number(pick.value)] : null;
+        var requester = document.getElementById("requester").value;
+        if (!p) { setMsg("商品を1つ選んでください。", true); return; }
+        if (!requester.trim()) { setMsg("ご購入者（LINE表示名）を入力してください。", true); return; }
+        if (REQUIRE_PHOTO && !photoData) { setMsg("支払いの写真を添付してください。", true); return; }
+        var btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "送信中..."; setMsg("");
+        google.script.run.withSuccessHandler(done).withFailureHandler(failed)
+          .submitShopOrder({ game: p.game, name: p.name, requester: requester, note: document.getElementById("note").value, image: photoData });
+      }
+
+      function onSubmit(){
+        if (SHOP) { onShopSubmit(); return; }
+        var chks = document.querySelectorAll(".menuChk");
+        var selected = [];
+        for (var i = 0; i < chks.length; i++) { if (chks[i].checked) selected.push(chks[i].value); }
+        var mail = document.getElementById("acMail").value.trim(), pass = document.getElementById("acPass").value.trim();
+        var input = {
+          selected: selected,
+          requester: document.getElementById("requester").value,
+          amount: document.getElementById("amount").value,
+          contact: mail + ":" + pass, // 保存の形は今までどおり「メールアドレス:パスワード」
+          note: document.getElementById("note").value,
+          image: photoData
+        };
+        if (!selected.length) { setMsg("商品を1つ以上選んでください。", true); return; }
+        var coin = document.getElementById("coinWant").value.trim();
+        if (wantsCoin() && !coin) { setMsg("ご希望のコイン数を入力してください。", true); return; }
+        if (wantsCoin()) input.note = "【希望コイン数】" + coin + (input.note.trim() ? "\n" + input.note : ""); // 備考の先頭に入れる（管理ページ・代行者ページにそのまま出る）
+        if (!input.requester.trim()) { setMsg("ご依頼者（LINE表示名）を入力してください。", true); return; }
+        if (!mail) { setMsg("LINEのメールアドレスを入力してください。", true); return; }
+        if (!pass) { setMsg("LINEのパスワードを入力してください。", true); return; }
+        if (REQUIRE_PHOTO && !photoData) { setMsg("支払いの写真を添付してください。", true); return; }
+
+        var btn = document.getElementById("submitBtn"); btn.disabled = true; btn.textContent = "送信中..."; setMsg("");
+        google.script.run.withSuccessHandler(done).withFailureHandler(failed)
+          .submitOrder(input);
+      }
+
+      function copyLine(){
+        var box = document.getElementById("lineTextBox");
+        box.focus(); box.select(); box.setSelectionRange(0, 99999);
+        var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+        document.getElementById("copyMsg").textContent = ok
+          ? "コピーしました。公式LINEのトークに貼り付けて送信してください ✅"
+          : "文章を長押ししてコピーし、公式LINEに送ってください。";
+      }
+
+      function resetForm(){
+        var chks = document.querySelectorAll(".menuChk, .shopChk");
+        for (var i = 0; i < chks.length; i++) chks[i].checked = false;
+        document.getElementById("requester").value = "";
+        document.getElementById("amount").value = 0;
+        document.getElementById("acMail").value = ""; document.getElementById("acPass").value = "";
+        document.getElementById("note").value = "";
+        document.getElementById("photo").value = ""; document.getElementById("preview").style.display = "none"; photoData = null;
+        document.getElementById("doneCard").style.display = "none"; document.getElementById("formCard").style.display = "block";
+        setMsg(""); var btn = document.getElementById("submitBtn"); btn.disabled = false; btn.textContent = "送信する";
+      }
+    </script>
+  </body>
+</html>
